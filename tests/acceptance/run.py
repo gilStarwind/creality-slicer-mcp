@@ -36,11 +36,13 @@ import threading
 import time
 
 # The user's real CFS: T1A Creality Hyper ABS, T1B undefined, T1C and T1D Generic PLA.
+# The catalog ids below ASSUME Creality Hyper ABS (03001) and Generic PLA (00001); other filaments carry other ids.
 ABS_CATALOG = "03001"   # exact K2 Plus preset 'Hyper ABS @Creality K2 Plus 0.4 nozzle'
 PLA_CATALOG = "00001"   # Generic PLA
 BLACK = "#000000"
 PINK = "#ff37af"
-PRINTER_FMT = "Creality K2 Plus {} nozzle"
+PRINTER_FAMILY = "Creality K2 Plus"   # --printer-family overrides; the preset is '<family> <nozzle> nozzle'
+PRINTER_FMT = "{family} {nozzle} nozzle"
 NOZZLES = ["0.4", "0.6", "0.8"]
 ABS_COLOUR = "#FF8800"
 PLA_COLOUR = "#1E90FF"
@@ -253,15 +255,44 @@ class Client:
     def __init__(self, exe):
         # start_new_session: a terminal Ctrl-C reaches only this script, so the
         # server stays alive long enough for the cleanup deletes.
+        # POSIX: start_new_session; Windows: CREATE_NEW_PROCESS_GROUP (start_new_session is POSIX only).
+        extra = {}
+        if os.name == "nt":
+            extra["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+        else:
+            extra["start_new_session"] = True
         self.p = subprocess.Popen([exe, "mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                  stderr=subprocess.DEVNULL, text=True, bufsize=1,
-                                  start_new_session=True)
+                                  stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace",
+                                  bufsize=1, **extra)
         self.q = queue.Queue()
         self.n = 0
-        threading.Thread(target=self._read, daemon=True).start()
-        self.req("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
-                                "clientInfo": {"name": "acceptance", "version": "1"}}, 60)
-        self._send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        try:
+            threading.Thread(target=self._read, daemon=True).start()
+            self.req("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
+                                    "clientInfo": {"name": "acceptance", "version": "1"}}, 60)
+            self._send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        except BaseException:
+            # initialize timed out, the server died or we were interrupted: do not leak the child we just spawned.
+            # Only our own child (self.p) is ever stopped, never any other process.
+            self._kill_own_child()
+            raise
+
+    def _kill_own_child(self):
+        p = self.p
+        try:
+            p.stdin.close()
+        except Exception:
+            pass
+        try:
+            if p.poll() is None:
+                p.terminate()
+            p.wait(timeout=10)
+        except Exception:
+            try:
+                p.kill()
+                p.wait(timeout=10)
+            except Exception:
+                pass
 
     def alive(self):
         return self.p.poll() is None
@@ -344,7 +375,7 @@ def write_box_stl(path, x, y, z):
         lines.append("    endloop")
         lines.append("  endfacet")
     lines.append("endsolid box")
-    with open(path, "w") as fh:
+    with open(path, "w", encoding="utf-8") as fh:
         fh.write("\n".join(lines) + "\n")
     return path
 
@@ -375,20 +406,32 @@ class Gcode:
         self.bed_after = []      # (S, cmd) seen after the first layer-change marker
         self.bed_note = ""
         self.seen_layer = False
+        self.layer_kinds = {}    # layer marker kind -> count (the G-code layer count is the largest, see layer_count)
         self.chamber = []        # (S, cmd)
         self.fan_on = 0
         self.fan_off = 0
         self.centers = []        # EXCLUDE_OBJECT_DEFINE CENTER values
         self.start_print = []    # START_PRINT macro calls: dicts of upper-case field -> number (or text)
+        self.tool_set_temps = {}  # tool -> positive M104 S values in order, from its FIRST select to the next layer marker
+        self.layer_markers = 0   # layer markers seen so far (all kinds)
+        sel_layer = {}           # tool -> layer_markers when it was first selected
+        pend = []                # (tool, S) of M104 without a T parameter, not yet confirmed by a layer marker / end of file
         cur = None
-        with open(path, "r", errors="replace") as fh:
+        with open(path, "r", encoding="utf-8", errors="replace") as fh:
             for line in fh:
                 s = line.strip()
                 if not s:
                     continue
                 if s.startswith(";"):
-                    if re.match(r";\s*(LAYER_CHANGE|CHANGE_LAYER|LAYER:|layer num/total_layer_count)", s, re.I):
+                    lm = re.match(r";\s*(LAYER_CHANGE|CHANGE_LAYER|LAYER:|layer num/total_layer_count)", s, re.I)
+                    if lm:
                         self.seen_layer = True
+                        self.layer_markers += 1
+                        kind = lm.group(1).upper()
+                        self.layer_kinds[kind] = self.layer_kinds.get(kind, 0) + 1
+                        for pt, pv in pend:
+                            self.tool_set_temps.setdefault(pt, []).append(pv)
+                        pend = []
                     m = re.match(r";\s*([^=]+?)\s+=\s+(.*)$", s)
                     if m:
                         self.header.setdefault(m.group(1).strip(), m.group(2).strip())
@@ -400,13 +443,26 @@ class Gcode:
                 if m:
                     cur = int(m.group(1))
                     self.tools.append(cur)
+                    sel_layer.setdefault(cur, self.layer_markers)
+                    pend = []   # M104 values just before a select are the preheat of the tool being selected
                     continue
                 word = code.split()[0].upper()
-                if word in ("M104", "M109"):
+                if word == "M8200" and re.search(r"\bL\b", code):
+                    pend = []   # K2 filament-load toolchange marker: what came before is a preheat of the next tool
+                elif word in ("M104", "M109"):
                     sm = re.search(r"\bS(-?[\d.]+)", code)
                     tm = re.search(r"\bT(\d+)", code)
                     if sm:
-                        self.nozzle.append((int(tm.group(1)) if tm else cur, float(sm.group(1)), word))
+                        mt = int(tm.group(1)) if tm else cur
+                        self.nozzle.append((mt, float(sm.group(1)), word))
+                        if (word == "M104" and mt is not None and float(sm.group(1)) > 0 and mt in sel_layer
+                                and sel_layer[mt] == self.layer_markers):
+                            if tm:
+                                self.tool_set_temps.setdefault(mt, []).append(float(sm.group(1)))
+                            else:
+                                # no T parameter: belongs to the selected tool only if no select / toolchange marker
+                                # follows before the next layer marker (else it was the next tool's preheat)
+                                pend.append((mt, float(sm.group(1))))
                 elif word in ("M140", "M190"):
                     sm = re.search(r"\bS(-?[\d.]+)", code)
                     if sm:
@@ -440,12 +496,25 @@ class Gcode:
                     cm = re.search(r"CENTER=([-\d.]+),([-\d.]+)", code)
                     if cm:
                         self.centers.append((float(cm.group(1)), float(cm.group(2))))
+        for pt, pv in pend:
+            self.tool_set_temps.setdefault(pt, []).append(pv)
 
     def hnum(self, key, default=None):
         return first_num(self.header.get(key), default)
 
     def hnums(self, key):
         return nums(self.header.get(key))
+
+    @property
+    def layer_count(self):
+        """Layers counted from the G-code layer markers (0 when there are none). Slicers may write more than one
+        marker kind per layer, so the count of the most frequent kind is used, never the sum."""
+        return max(self.layer_kinds.values()) if self.layer_kinds else 0
+
+    def wait_temps(self, tool):
+        """Positive M109 temperatures set while tool is the ACTIVE tool (an M104 before a T<n> is a preheat of the
+        NEXT tool, so M104 is never attributed here)."""
+        return sorted(set(s for t, s, w in self.nozzle if w == "M109" and t == tool and s > 0))
 
     def tools_used(self):
         return sorted(set(self.tools))
@@ -665,12 +734,39 @@ class Ctx:
         if tool not in self.run.tools:
             self.skip("tool %s is not offered by this build" % tool)
 
+    def require_arg(self, tool, arg):
+        """Skip when a documented optional argument is missing from the tool schema (instead of a later confusing FAIL)."""
+        if tool in self.run.tools and arg not in self.run.tools[tool]:
+            self.skip("tool %s does not offer the documented argument '%s' in this build; scenario not run" % (tool, arg))
+
     # ---- presets
     def printer(self, nozzle):
-        name = PRINTER_FMT.format(nozzle)
+        family = getattr(self.run.args, "printer_family", None) or PRINTER_FAMILY
+        name = PRINTER_FMT.format(family=family, nozzle=nozzle)
         if name not in self.disc.printers():
-            raise HarnessError("required printer preset '%s' not found (list_presets type=printer printer=any)" % name)
+            raise HarnessError("required printer preset '%s' not found (list_presets type=printer printer=any). "
+                               "The printer family required is '%s'; use --printer-family NAME to test another "
+                               "(the preset must be called '<family> <nozzle> nozzle')." % (name, family))
         return name
+
+    def bed(self, printer):
+        """(bed side, printable height) in mm of a printer preset, read from the G-code header (printable_area,
+        printable_height) of a one-cube probe slice, cached per run. The size scenarios scale from it, so
+        --printer-family needs no hard-coded 350."""
+        if printer in self.run.bed_cache:
+            return self.run.bed_cache[printer]
+        pid, _, _ = self.mk("bedprobe", printer, ["PLA"])
+        self.add_must(pid, self.cube())
+        g = self.slice_ok(pid).gcode()
+        area = nums(g.header.get("printable_area"))
+        side = max(area) if area else None
+        height = g.hnum("printable_height")
+        if not side or not height:
+            raise HarnessError("cannot derive the bed size of %s: header printable_area=%r printable_height=%r" % (
+                printer, g.header.get("printable_area"), g.header.get("printable_height")))
+        self.run.bed_cache[printer] = (float(side), float(height))
+        self.note("bed of %s from the G-code header: %g x %g x %g mm" % (printer, side, side, height))
+        return self.run.bed_cache[printer]
 
     def process(self, printer):
         p = self.disc.process(printer)
@@ -702,6 +798,9 @@ class Ctx:
 
     def mk_raw(self, tag, **args):
         """create_project; registers the id for deletion. Returns the Reply."""
+        for opt in ("spools", "bed_type"):
+            if opt in args:
+                self.require_arg("create_project", opt)
         args["name"] = self.pname(tag)
         r = self.call("create_project", **args)
         if r.ok:
@@ -811,13 +910,15 @@ class SliceResult:
         g = Gcode(paths[i])
         keep = self.ctx.run.keep_dir
         if keep:
-            os.makedirs(keep, exist_ok=True)
             self.ctx.gcodes += 1
             dst = os.path.join(keep, "%s_%d.gcode" % (re.sub(r"[^A-Za-z0-9_.-]", "_", self.ctx.scen["id"]), self.ctx.gcodes))
             try:
+                os.makedirs(keep, exist_ok=True)
                 shutil.copyfile(paths[i], dst)
-            except OSError:
-                pass
+            except OSError as e:
+                if not self.ctx.run.keep_warned:
+                    self.ctx.run.keep_warned = True
+                    print("WARNING: --keep-gcode could not copy G-code to %s: %s (further copy failures are not repeated)" % (keep, e))
         return g
 
     def purge_note(self):
@@ -858,7 +959,9 @@ class Run:
         self.recovered = []
         self.tmproot = tempfile.mkdtemp(prefix="acc-run-")
         self.keep_dir = args.keep_gcode
+        self.keep_warned = False
         self._seq = {}
+        self.bed_cache = {}         # printer preset -> (bed side mm, printable height mm), from a probe slice's header
 
     def seq_value(self, word):
         """Value of print_sequence containing word ('object' or 'layer')."""
@@ -911,13 +1014,27 @@ def expected_layers(lh, objects=1, by_object=False):
 
 
 def check_layers(ctx, sr, g, objects=1, by_object=False):
+    """The G-code layer count (marker lines) must match round(20/layer_height); the reply's layer count too when
+    the reply has one. A missing layer_height or no layer markers is a FAIL, never a silent skip."""
     lh = g.hnum("layer_height")
-    if lh and sr.layers:
-        exp, tol = expected_layers(lh, objects, by_object)
-        how = ("%d objects by object: %d x round(20/%.2f)" % (objects, objects, lh)) if by_object and objects > 1 \
-            else "round(20/%.2f)" % lh
+    if not lh:
+        ctx.check(False, "no layer_height in the G-code header; the layer count cannot be checked")
+        return lh
+    exp, tol = expected_layers(lh, objects, by_object)
+    how = ("%d objects by object: %d x round(20/%.2f)" % (objects, objects, lh)) if by_object and objects > 1 \
+        else "round(20/%.2f)" % lh
+    gl = g.layer_count
+    if not gl:
+        ctx.check(False, "no layer markers (LAYER_CHANGE / CHANGE_LAYER / ;LAYER: / layer num/total_layer_count) in the G-code; "
+                         "the layer count cannot be checked")
+    else:
+        ctx.check(abs(gl - exp) <= tol,
+                  "G-code layers %s, expected about %s=%d (+-%d for the first layer)" % (gl, how, exp, tol))
+    if sr.layers:
         ctx.check(abs(sr.layers - exp) <= tol,
-                  "layers %s, expected about %s=%d (+-%d for the first layer)" % (sr.layers, how, exp, tol))
+                  "reply layers %s, expected about %s=%d (+-%d for the first layer)" % (sr.layers, how, exp, tol))
+    else:
+        ctx.note("the slice reply carries no plate layer count; only the G-code count (%s) was checked" % (gl or "none"))
     return lh
 
 
@@ -950,19 +1067,72 @@ def warn_text(r):
 
 
 def check_nozzle_temp(ctx, g, preset, label):
-    """Nozzle M104/M109 should reach about the preset's temperature."""
+    """Observed nozzle temperatures (M104/M109 S>0 and START_PRINT EXTRUDER_TEMP) must include one within 10 degrees
+    of the PRESET's nozzle temperature. A preset without a known temperature is a FAIL (no silent skip)."""
     temps = sorted(set([s for _, s, _ in g.nozzle if s > 0] +
                        [f["EXTRUDER_TEMP"] for f in g.start_print
                         if isinstance(f.get("EXTRUDER_TEMP"), float) and f["EXTRUDER_TEMP"] > 0]))
     hdr = g.hnums("nozzle_temperature") + g.hnums("nozzle_temperature_initial_layer")
-    want = preset.get("temp")
+    want = preset.get("temp") if isinstance(preset, dict) else preset
     if not temps:
         ctx.check(False, "%s: no M104/M109 with S>0 or START_PRINT EXTRUDER_TEMP found" % label)
         return
-    if want:
-        okv = any(abs(t - want) <= 10 for t in temps) or any(abs(t - h) <= 1 for t in temps for h in hdr)
-        ctx.check(okv, "%s: nozzle temps %s do not reach the preset's %s" % (label, [int(t) for t in temps], int(want)))
+    if not want:
+        ctx.check(False, "%s: the preset's nozzle temperature could not be determined (list_presets gave none), so "
+                         "the G-code temperatures %s cannot be checked" % (label, [int(t) for t in temps]))
+        return
+    ctx.check(any(abs(t - want) <= 10 for t in temps),
+              "%s: nozzle temps %s do not reach the preset's %s" % (label, [int(t) for t in temps], int(want)))
     ctx.note("%s nozzle temps %s (preset %s, header %s)" % (label, [int(t) for t in temps], want, hdr))
+
+
+def check_tool_temps(ctx, g, wants, label):
+    """Tool Ti must run the preset temperature of filament i+1 (wants[i]). It checks, each within 10 C of the preset:
+    (1) the header nozzle_temperature array entry of tool i; (2) the nozzle temperature the G-code really sets for
+    tool i: the LAST M104 S>0 after the tool's first T<n> select and before the next layer marker (so T0 is judged
+    before the first LAYER_CHANGE, a later tool at its first toolchange layer; an M104 before a select is a preheat
+    of the NEXT tool and is never attributed to the current tool, nor is an M104 without a T parameter that is
+    followed by another select or a toolchange marker before the next layer marker), plus START_PRINT EXTRUDER_TEMP for the first tool selected; (3) M109 lines
+    while the tool is active, when the file has any (K2 G-code has none). A tool for which no G-code temperature is
+    found at all FAILS with a clear message; it is never skipped silently."""
+    hdr = g.hnums("nozzle_temperature")
+    first = g.tools[0] if g.tools else None
+    sp = g.start_field("EXTRUDER_TEMP")
+    for i, w in enumerate(wants):
+        if not w:
+            ctx.check(False, "%s: the preset nozzle temperature of T%d could not be determined" % (label, i))
+            continue
+        if i < len(hdr):
+            ctx.check(abs(hdr[i] - w) <= 10, "%s: header nozzle_temperature for T%d is %s, the filament preset says %s" % (
+                label, i, int(hdr[i]), int(w)))
+        else:
+            ctx.check(False, "%s: header nozzle_temperature %s has no entry for T%d" % (label, [int(x) for x in hdr], i))
+        sets = g.tool_set_temps.get(i, [])
+        got = None
+        if sets:
+            got = sets[-1]
+            what = "last M104 after T%d is selected" % i
+        elif i == first and sp is not None:
+            got = sp
+            what = "START_PRINT EXTRUDER_TEMP (no M104 after T%d is selected)" % i
+        if got is None:
+            ctx.check(False, "%s: no per-tool nozzle temperature found in the G-code for T%d (no M104 S>0 after its first "
+                             "select and before the next layer marker, no START_PRINT EXTRUDER_TEMP for it)" % (label, i))
+        else:
+            ctx.check(abs(got - w) <= 10, "%s: G-code nozzle temperature of T%d is %s (%s), the filament preset says %s" % (
+                label, i, int(got), what, int(w)))
+        if i == first and sp is not None:
+            ctx.check(abs(sp - w) <= 10, "%s: START_PRINT EXTRUDER_TEMP %s for the first tool T%d does not match the preset's %s" % (
+                label, int(sp), i, int(w)))
+        mt = g.wait_temps(i)
+        if mt:
+            ctx.check(any(abs(t - w) <= 10 for t in mt), "%s: M109 temps %s while T%d is active do not match the preset's %s" % (
+                label, [int(t) for t in mt], i, int(w)))
+    ctx.note("%s: preset temps by tool %s, header %s, G-code M104 by tool %s, START_PRINT %s, M109 while active %s" % (
+        label, [int(w) if w else None for w in wants], [int(x) for x in hdr],
+        {("T%d" % t): [int(x) for x in v] for t, v in sorted(g.tool_set_temps.items())},
+        int(sp) if sp is not None else None,
+        {("T%d" % i): [int(t) for t in g.wait_temps(i)] for i in range(len(wants))}))
 
 
 def describe_chamber(ctx, g, label):
@@ -994,7 +1164,12 @@ def sc_baseline(ctx):
     ctx.check(nd == 0.4, "header nozzle_diameter is %s, expected 0.4" % nd)
     area = nums(g.header.get("printable_area"))
     if area:
-        ctx.check(max(area) == 350, "printable_area max is %s, expected 350" % max(area))
+        family = getattr(ctx.run.args, "printer_family", None) or PRINTER_FAMILY
+        if family == PRINTER_FAMILY:
+            ctx.check(max(area) == 350, "printable_area max is %s, expected 350 for %s" % (max(area), family))
+        else:
+            ctx.check(max(area) > 0, "printable_area max is %s" % max(area))
+            ctx.note("--printer-family %s: bed %g mm taken from the header, the 350 check is K2 Plus only" % (family, max(area)))
     else:
         ctx.note("no printable_area key in the header; bed size not asserted")
     ctx.note("layers=%s time_s=%s %s" % (sr.layers, sr.plate.get("time_s"), g.summary()))
@@ -1034,6 +1209,7 @@ def abs_pla_two(ctx):
     """ABS (filament 1) + PLA (filament 2) printed BY OBJECT with arrange true: the only way Creality Print slices
     them (by layer it refuses with FILAMENTS_DIFFERENT_TEMP, see abs-pla/by-layer-refused)."""
     pr = ctx.printer("0.4")
+    fa, fp = ctx.fil(pr, "ABS"), ctx.fil(pr, "PLA")
     pid, _, _ = ctx.mk("two", pr, ["ABS", "PLA"])
     ctx.by_object(pid)
     ctx.add_must(pid, ctx.cube(), filament=1, name="abs-cube")
@@ -1041,10 +1217,7 @@ def abs_pla_two(ctx):
     sr = ctx.slice_ok(pid, arrange=True)
     g = sr.gcode()
     ctx.check(set(g.tools_used()) >= {0, 1}, "both T0 and T1 should be selected, saw %s" % g.tools_used())
-    nt = g.nozzle_by_tool()
-    hdr = sorted(set(g.hnums("nozzle_temperature")))
-    differ = len(hdr) >= 2 or (nt.get(0) and nt.get(1) and nt.get(0) != nt.get(1))
-    ctx.check(differ, "per-tool nozzle temps do not differ (header %s, gcode %s)" % (hdr, {k: sorted(v) for k, v in nt.items()}))
+    check_tool_temps(ctx, g, [fa.get("temp"), fp.get("temp")], "ABS+PLA")
     cols = [c.lower() for c in re.findall(r"#[0-9A-Fa-f]{6}", g.header.get("filament_colour", ""))]
     if cols:
         ctx.check(cols[:2] == [ABS_COLOUR.lower(), PLA_COLOUR.lower()],
@@ -1122,6 +1295,13 @@ def cfs_pair(ctx, order, tag):
     pr = ctx.printer("0.4")
     sp = {"ABS": spool("T1A", "ABS", ABS_CATALOG, BLACK), "PLA": spool("T1C", "PLA", PLA_CATALOG, BLACK)}
     pid, r, _ = ctx.mk(tag, pr, None, spools=[sp[m] for m in order])
+    fl = [f for f in (r.front.get("filaments") or []) if isinstance(f, dict)]
+    wants = []
+    for i, m in enumerate(order):
+        pname = fl[i].get("preset") if i < len(fl) else None
+        rows = ctx.disc.listing(type="filament", printer=pr, filament_type=m) or []
+        t = next((first_num(r_[5]) for r_ in rows if len(r_) > 5 and pname and r_[0] == pname), None)
+        wants.append(t if t else ctx.fil(pr, m).get("temp"))
     ctx.by_object(pid)
     for i in range(len(order)):
         ctx.add_must(pid, ctx.cube(), filament=i + 1)
@@ -1132,6 +1312,7 @@ def cfs_pair(ctx, order, tag):
     ctx.note("slot_map=%s tools=%s" % (got, [(t.get("tool"), t.get("type"), t.get("spool_slot")) for t in sr.tools()]))
     g = sr.gcode()
     ctx.check(set(g.tools_used()) >= {0, 1}, "both T0 and T1 should be selected, saw %s" % g.tools_used())
+    check_tool_temps(ctx, g, wants, "+".join(order))
     ctx.note(g.summary())
     return sr
 
@@ -1201,20 +1382,22 @@ def sc_cfs_f(ctx):
         ctx.note("refused: [%s] %s" % (r.code, r.short(300)))
         return
     fl = [f for f in (r.front.get("filaments") or []) if isinstance(f, dict)]
-    matches = [str(f.get("match")) for f in fl]
+    matches = [f.get("match") for f in fl]   # None when the reply has no match field
     ctx.note("presets %s, match fields %s" % ([f.get("preset") for f in fl], matches))
-    if len(matches) == 2 and matches[0] != "None":
-        ctx.check(matches[0] == "exact", "catalog_id %s gave match %s, expected exact" % (ABS_CATALOG, matches[0]))
+    if len(matches) == 2 and matches[0] is not None:
+        ctx.check(str(matches[0]) == "exact", "catalog_id %s gave match %s, expected exact" % (ABS_CATALOG, matches[0]))
         ctx.note("catalog_id %s (Generic PLA) gave match %s" % (PLA_CATALOG, matches[1]))
     else:
-        ctx.note("no match field in the front matter; body mentions generic: %s" % bool(re.search(r"generic", r.body, re.I)))
+        ctx.note("OBSERVE: the reply has no match field for the filaments (nothing asserted); body mentions generic: %s" % bool(re.search(r"generic", r.body, re.I)))
     # An id no preset carries must fall back to the Generic preset of the material.
     r2 = ctx.mk_raw("nomatch", printer=pr, spools=[spool("T1C", "PLA", "99999", BLACK)])
     if r2.ok:
-        m = [str(f.get("match")) for f in (r2.front.get("filaments") or []) if isinstance(f, dict)]
+        m = [f.get("match") for f in (r2.front.get("filaments") or []) if isinstance(f, dict)]
         ctx.note("unknown catalog_id 99999 gave match %s" % m)
-        if m and m[0] != "None":
-            ctx.check(m[0] == "generic", "unknown catalog_id gave match %s, expected generic" % m[0])
+        if m and m[0] is not None:
+            ctx.check(str(m[0]) == "generic", "unknown catalog_id gave match %s, expected generic" % m[0])
+        else:
+            ctx.note("OBSERVE: no match field for the unknown catalog_id; generic fallback not asserted")
     else:
         ctx.note("unknown catalog_id refused: [%s] %s" % (r2.code, r2.short(200)))
 
@@ -1394,8 +1577,10 @@ def sc_bed_mixed(ctx):
 def sc_size_edge(ctx):
     """A cube at about (330,330): the slice works or a clear conflict is reported."""
     pr = ctx.printer("0.4")
+    side, _ = ctx.bed(pr)
     pid, _, _ = ctx.mk("edge", pr, ["PLA"])
-    r = ctx.add(pid, ctx.cube(), position=[330, 330])
+    near = side - 20  # 330 on the 350 mm K2 Plus bed
+    r = ctx.add(pid, ctx.cube(), position=[near, near])
     if r.is_error:
         ctx.check(r.code == "conflict", "add_model gave [%s], expected a clear conflict: %s" % (r.code, r.short()))
         ctx.note("add_model refused: [%s] %s" % (r.code, r.short(300)))
@@ -1412,10 +1597,11 @@ def sc_size_edge(ctx):
 
 @scenario("size", "tall-prism-340")
 def sc_size_tall(ctx):
-    """A 20x20x340 prism slices (printable height 350)."""
+    """A 20x20x(printable height - 10) prism slices (340 mm on the 350 mm K2 Plus)."""
     pr = ctx.printer("0.4")
+    _, height = ctx.bed(pr)
     pid, _, _ = ctx.mk("tall", pr, ["PLA"])
-    ctx.add_must(pid, ctx.stl("prism", 20, 20, 340))
+    ctx.add_must(pid, ctx.stl("prism", 20, 20, height - 10))
     sr = ctx.slice_ok(pid)
     g = sr.gcode()
     ctx.note("layers=%s time_s=%s layer_height=%s" % (sr.layers, sr.plate.get("time_s"), g.hnum("layer_height")))
@@ -1431,14 +1617,22 @@ def sc_size_three(ctx):
     sr = ctx.slice_ok(pid, arrange=True)
     g = sr.gcode()
     c = g.centers
-    if not c:
-        ctx.note("no EXCLUDE_OBJECT_DEFINE lines in the G-code; the centre-distance sub-check is not applicable (observed only)")
-    else:
-        ctx.check(len(c) == 3, "expected 3 EXCLUDE_OBJECT_DEFINE centres, found %d" % len(c))
+    ctx.check(len(c) == 3, "expected 3 EXCLUDE_OBJECT_DEFINE centres in the G-code, found %d" % len(c))
     if len(c) >= 2:
-        d = min(((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2) ** 0.5 for i, a in enumerate(c) for b in c[i + 1:])
-        ctx.check(d > 20, "closest object centres are %.1f mm apart, which is not even the cube width" % d)
-        ctx.note("closest centre distance %.1f mm (cube 20 mm, so clearance %.1f mm)" % (d, d - 20))
+        gap = g.hnum("extruder_clearance_radius")
+        if gap is None:
+            gap = g.hnum("extruder_clearance_max_radius")
+        if gap is None:
+            ctx.note("no extruder_clearance_radius in the header; only non-overlap (edge gap > 0) is required")
+        # Real clearance between the cubes' edges (axis-aligned 20 mm squares): Euclidean distance between the
+        # squares, 0 when they overlap on both axes.
+        def edge_gap(a, b):
+            return (max(0.0, abs(a[0] - b[0]) - 20.0) ** 2 + max(0.0, abs(a[1] - b[1]) - 20.0) ** 2) ** 0.5
+        d = min(edge_gap(a, b) for i, a in enumerate(c) for b in c[i + 1:])
+        need = (gap - 0.5) if gap else 0.0
+        ctx.check(d > need if not gap else d >= need,
+                  "closest cube edges are %.1f mm apart, expected at least the object gap %s" % (d, "%.1f mm" % gap if gap else "(>0)"))
+        ctx.note("closest edge-to-edge clearance %.1f mm (cube 20 mm, slicer object gap %s)" % (d, gap))
     moved = sr.reply.front.get("moved")
     if moved:
         ctx.note("moved: %s" % moved)
@@ -1446,10 +1640,11 @@ def sc_size_three(ctx):
 
 @scenario("size", "object-larger-than-bed")
 def sc_size_huge(ctx):
-    """A cube scaled to 400 mm exceeds 350: expect a conflict."""
+    """A cube scaled to about 8/7 of the bed side (400 mm on the 350 mm K2 Plus) exceeds the bed: expect a conflict."""
     pr = ctx.printer("0.4")
+    side, _ = ctx.bed(pr)
     pid, _, _ = ctx.mk("huge", pr, ["PLA"])
-    r = ctx.add(pid, ctx.cube(), scale=20)
+    r = ctx.add(pid, ctx.cube(), scale=max(2, round(side * 8 / 7 / 20)))
     if r.is_error:
         ctx.check(r.code == "conflict", "add_model gave [%s], expected conflict: %s" % (r.code, r.short()))
         ctx.note("refused: [%s] %s" % (r.code, r.short(300)))
@@ -1504,20 +1699,12 @@ def sc_fail_collision(ctx):
     if sr.ok:
         ctx.check(False, "the slice finished although the objects are 10 mm apart by object")
         return
-    t = sr.reply.text
     rp = sr.reply
     ctx.check(rp.code == "slicer_error", "code is %r, expected slicer_error" % rp.code)
     name, code = rp.field("exit_name"), rp.field("exit_code")
-    if name is not None:
-        ctx.check(str(name) == "OBJECT_COLLISION_IN_SEQ_PRINT", "error field exit_name is %r, expected OBJECT_COLLISION_IN_SEQ_PRINT" % (name,))
-    else:
-        ctx.check("OBJECT_COLLISION_IN_SEQ_PRINT" in t, "exit_name field absent and the name is not in the reply text")
-        ctx.note("exit_name was not a structured field; matched in the text only")
-    if code is not None:
-        ctx.check(first_num(code) == -63, "error field exit_code is %r, expected -63" % (code,))
-    else:
-        ctx.check(re.search(r"-63\b", t) is not None, "exit_code field absent and -63 is not in the reply text")
-        ctx.note("exit_code was not a structured field; matched in the text only")
+    ctx.check(name is not None and str(name) == "OBJECT_COLLISION_IN_SEQ_PRINT",
+              "structured field exit_name is %r, expected OBJECT_COLLISION_IN_SEQ_PRINT" % (name,))
+    ctx.check(code is not None and first_num(code) == -63, "structured field exit_code is %r, expected -63" % (code,))
     ctx.note(sr.reply.short(300))
 
 
@@ -1575,8 +1762,9 @@ def sc_fail_cancel(ctx):
 def sc_fail_tall(ctx):
     """A cube scaled to 400 mm tall only: observe whether add_model or the slice refuses it."""
     pr = ctx.printer("0.4")
+    _, height = ctx.bed(pr)
     pid, _, _ = ctx.mk("toohigh", pr, ["PLA"])
-    r = ctx.add(pid, ctx.cube(), scale=[1, 1, 20])
+    r = ctx.add(pid, ctx.cube(), scale=[1, 1, max(2, round(height * 8 / 7 / 20))])
     if r.is_error:
         ctx.note("add_model refused: [%s] %s" % (r.code, r.short(300)))
         return
@@ -1601,7 +1789,8 @@ def ensure_client(run):
             c.close()
         except Exception:
             pass
-    run.client = Client(run.args.bin)
+        run.client = None  # the old client is closed; a failed respawn must not leave it looking usable
+    run.client = Client(run.args.bin)  # Client() stops its own child itself when initialize fails
     if run.disc is not None:
         run.disc.c = run.client
     run.restarts += 1
@@ -1728,10 +1917,10 @@ def run_scenario(run, scen):
             elif scen["observe"]:
                 status = "OBSERVE"
         except Skip as e:
-            status = "SKIP"
-            ctx.notes.insert(0, str(e))
+            status = "FAIL" if ctx.fails else "SKIP"   # an earlier failed check is never hidden by a later skip
+            ctx.notes.insert(0, ("skipped after a failed check: " if ctx.fails else "") + str(e))
         except HarnessError as e:
-            status = "ERROR"
+            status = "FAIL" if ctx.fails else "ERROR"
             ctx.notes.insert(0, "HARNESS ERROR: %s" % e)
         except ScenarioFail as e:
             status = "FAIL"
@@ -1748,7 +1937,7 @@ def run_scenario(run, scen):
         except Exception as e:  # a harness bug must not stop the run
             status = "FAIL"
             ctx.fails.append("harness error: %r" % (e,))
-        if ctx.fails and status in ("PASS", "OBSERVE"):
+        if ctx.fails:
             status = "FAIL"
     finally:
         # Cancel any running job of this scenario's projects (job id known or not), then delete; also after
@@ -1762,8 +1951,38 @@ def run_scenario(run, scen):
             "seconds": round(time.time() - t0, 1)}
 
 
+class shield_signals:
+    """Ignore SIGINT and SIGTERM inside the block and restore the old handlers afterwards, so a second Ctrl-C or
+    SIGTERM cannot skip the remaining cleanup deletes (every call there is time-bounded). Main thread only; elsewhere
+    (signal.signal raises ValueError) it does nothing."""
+    SIGS = (signal.SIGINT, signal.SIGTERM)
+
+    def __enter__(self):
+        self.old = {}
+        for sg in self.SIGS:
+            try:
+                self.old[sg] = signal.signal(sg, signal.SIG_IGN)
+            except (ValueError, OSError):
+                pass
+        return self
+
+    def __exit__(self, *exc):
+        for sg, h in self.old.items():
+            try:
+                signal.signal(sg, signal.SIG_DFL if h is None else h)
+            except (ValueError, OSError):
+                pass
+        return False
+
+
 def final_cleanup(run):
-    """Delete every project this run created (also after Ctrl-C or a server crash). Never touches others."""
+    """Delete every project this run created (also after Ctrl-C or a server crash). Never touches others.
+    Shielded from SIGINT/SIGTERM while it runs (see shield_signals)."""
+    with shield_signals():
+        _final_cleanup(run)
+
+
+def _final_cleanup(run):
     if not run.created and not run.unknown_names:
         return
     cancel_jobs_for(run, list(run.created))
@@ -1779,15 +1998,34 @@ def final_cleanup(run):
         print("WARNING: could not find the id of these created projects: %s" % ", ".join(run.unknown_names))
 
 
+def default_bin():
+    name = "creality-slicer-mcp" + (".exe" if os.name == "nt" else "")
+    return os.path.expanduser(os.path.join("~", ".creality-slicer-mcp", "bin", name))
+
+
 def parse_args():
     ap = argparse.ArgumentParser(description="Acceptance harness for creality-slicer-mcp (slices for real).")
-    ap.add_argument("--bin", default=os.environ.get("CSS_BIN") or os.path.expanduser("~/.creality-slicer-mcp/bin/creality-slicer-mcp"))
+    ap.add_argument("--bin", default=os.environ.get("CSS_BIN") or default_bin())
     ap.add_argument("--only", help="run scenarios whose group or id contains this text")
     ap.add_argument("--list", action="store_true", help="list scenarios and exit (starts nothing)")
     ap.add_argument("--selftest", action="store_true", help="check the harness's argument plumbing with a fake client (starts nothing)")
     ap.add_argument("--keep-gcode", metavar="DIR", help="copy each scenario's G-code here")
-    ap.add_argument("--report", default="./acceptance-report.json", help="JSON report path")
+    ap.add_argument("--report", default=None,
+                    help="JSON report path (default: acceptance-report.json in the system temp dir, %s)" % tempfile.gettempdir())
+    ap.add_argument("--printer-family", default=PRINTER_FAMILY,
+                    help="printer preset family; presets are '<family> <nozzle> nozzle' (default: %(default)s)")
+    ap.add_argument("--abs-catalog", default=ABS_CATALOG,
+                    help="catalog (filament_id) of the ABS spool used by the CFS scenarios (default: %(default)s, Hyper ABS)")
+    ap.add_argument("--pla-catalog", default=PLA_CATALOG,
+                    help="catalog (filament_id) of the PLA spool used by the CFS scenarios (default: %(default)s, Generic PLA)")
     return ap.parse_args()
+
+
+def apply_catalogs(args):
+    """--abs-catalog / --pla-catalog replace the module defaults every scenario reads."""
+    global ABS_CATALOG, PLA_CATALOG
+    ABS_CATALOG = str(args.abs_catalog)
+    PLA_CATALOG = str(args.pla_catalog)
 
 
 def selected(args):
@@ -1812,7 +2050,10 @@ def exit_decision(results, code=0):
         return 1, "%d scenario(s) FAILED" % n("FAIL")
     if not n("PASS"):
         return 1, "no scenario PASSED (all skipped or observe-only); nothing was verified"
-    return 0, "%d PASS, no FAIL, no ERROR" % n("PASS")
+    warn = ""
+    if n("SKIP") > n("PASS"):
+        warn = "; WARNING: %d scenario(s) were SKIPPED but only %d PASSED, so much of the suite was not verified" % (n("SKIP"), n("PASS"))
+    return 0, "%d PASS, no FAIL, no ERROR%s" % (n("PASS"), warn)
 
 
 def print_table(results):
@@ -1872,7 +2113,7 @@ def selftest():
             bad.append(msg)
 
     print("selftest (fake client; nothing is started)")
-    run = Run(argparse.Namespace(keep_gcode=None, bin="unused"))
+    run = Run(argparse.Namespace(keep_gcode=None, bin="unused", printer_family=PRINTER_FAMILY))
     fake = FakeClient()
     run.client = fake
     run.tools = {"get_slice_status": [], "slice_project": []}
@@ -1897,7 +2138,7 @@ def selftest():
         _, args, _ = fake.calls[-1]
         expect(args == {"timeout": 3, "tool": "x"}, "ctx.must passes timeout/tool through")
         # 3. audit every call site of ctx.call/ctx.must/self.call/self.must in this file
-        src = open(os.path.abspath(__file__)).read()
+        src = open(os.path.abspath(__file__), encoding="utf-8").read()
         sites = 0
         for n in ast.walk(ast.parse(src)):
             if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr in ("call", "must") \
@@ -1967,12 +2208,33 @@ def selftest():
         expect(exit_decision([res])[0] == 2, "ERROR result gives exit code 2")
         expect(exit_decision([{"status": "SKIP"}])[0] == 1 and exit_decision([{"status": "PASS"}, {"status": "SKIP"}])[0] == 0
                and exit_decision([{"status": "PASS"}, {"status": "FAIL"}])[0] == 1, "exit 0 needs a PASS and no FAIL")
+        ec, er = exit_decision([{"status": "PASS"}], 130)
+        expect(ec == 130 and "aborted" in er, "a prior non-zero code wins in exit_decision: %s %s" % (ec, er))
+        ec, er = exit_decision([{"status": "PASS"}, {"status": "SKIP"}, {"status": "SKIP"}])
+        expect(ec == 0 and "WARNING" in er, "skips outnumbering passes still exit 0 but warn: %s %s" % (ec, er))
+        # a failed check followed by a Skip or a HarnessError is never hidden
+        def _fail_then_skip(c):
+            c.check(False, "a hard check broke")
+            c.skip("a later optional precondition is missing")
+        def _fail_then_harness(c):
+            c.check(False, "a hard check broke")
+            raise HarnessError("later prerequisite missing")
+        for fn_, label in ((_fail_then_skip, "Skip"), (_fail_then_harness, "HarnessError")):
+            res2 = run_scenario(run, {"id": "self/fs", "group": "self", "name": "fs", "observe": False, "timeout": 60, "fn": fn_})
+            expect(res2["status"] == "FAIL" and "a hard check broke" in res2["notes"] and exit_decision([res2])[0] == 1,
+                   "ctx.fails then %s ends FAIL (exit 1): %s" % (label, res2["status"]))
+        # a missing optional create_project argument skips (with a reason), never a confusing FAIL
+        run.tools["create_project"] = ["name", "printer"]
+        res3 = run_scenario(run, {"id": "self/arg", "group": "self", "name": "arg", "observe": False, "timeout": 60,
+                                  "fn": lambda c: c.mk_raw("x", printer="p", spools=[])})
+        expect(res3["status"] == "SKIP" and "spools" in res3["notes"], "missing spools argument skips: %s %s" % (res3["status"], res3["notes"]))
+        del run.tools["create_project"]
         # 8. K2 / K2 Plus temperatures are START_PRINT macro fields; M140 S0 is a reset
         tmpd = tempfile.mkdtemp(prefix="acc-selftest-")
         try:
             def gc(name, text):
                 fp = os.path.join(tmpd, name)
-                with open(fp, "w") as fh:
+                with open(fp, "w", encoding="utf-8") as fh:
                     fh.write(text)
                 return Gcode(fp)
             g1 = gc("pla.gcode", "; nozzle_diameter = 0.4\nM141 S35;set chamber_temperature\nM140 S0\nM104 S0 \n"
@@ -1995,14 +2257,121 @@ def selftest():
             class _Ctx:
                 def __init__(self):
                     self.res = []
+                    self.msgs = []
                 def check(self, c, m):
-                    self.res.append(c)
+                    self.res.append(bool(c))
+                    if not c:
+                        self.msgs.append(m)
+                def note(self, m):
+                    self.msgs.append("note: " + m)
             class _Sr:
-                layers = 498
+                def __init__(self, layers):
+                    self.layers = layers
+            def layered(name, n, lh="0.08"):
+                return gc(name, "; layer_height = %s\n" % lh + "".join(";LAYER_CHANGE\nG1 X1\n" for _ in range(n)))
             cx = _Ctx()
-            check_layers(cx, _Sr(), gc("lh.gcode", "; layer_height = 0.08\n"), objects=2, by_object=True)
-            check_layers(cx, _Sr(), gc("lh2.gcode", "; layer_height = 0.08\n"))
-            expect(cx.res == [True, False], "layer check: 498 passes 2 objects by object, fails by layer: %s" % cx.res)
+            check_layers(cx, _Sr(498), layered("lh.gcode", 498), objects=2, by_object=True)
+            check_layers(cx, _Sr(498), layered("lh2.gcode", 498))
+            expect(cx.res == [True, True, False, False], "layer check: 498 passes 2 objects by object, fails by layer (G-code and reply): %s" % cx.res)
+            # missing layer data FAILS instead of being skipped
+            cx = _Ctx()
+            check_layers(cx, _Sr(None), gc("nolayers.gcode", "; layer_height = 0.2\nG1 X1\n"))
+            expect(cx.res.count(False) == 1 and any("no layer markers" in m for m in cx.msgs), "G-code without layer markers fails the layer check: %s" % cx.msgs)
+            cx = _Ctx()
+            check_layers(cx, _Sr(100), gc("nolh.gcode", ";LAYER_CHANGE\n"))
+            expect(cx.res == [False], "missing header layer_height fails the layer check")
+            cx = _Ctx()
+            check_layers(cx, _Sr(None), layered("noreply.gcode", 100, "0.2"))
+            expect(cx.res == [True] and any("no plate layer count" in m for m in cx.msgs), "missing reply layers is noted, the G-code count still checked: %s" % cx.msgs)
+            # preset temperature: the G-code is compared with the PRESET, never with its own header
+            gt = gc("temp.gcode", "; nozzle_temperature = 220\nSTART_PRINT EXTRUDER_TEMP=220 BED_TEMP=60\nM104 S220\n")
+            cx = _Ctx()
+            check_nozzle_temp(cx, gt, {"temp": 260.0}, "ABS")
+            expect(cx.res == [False], "ABS preset 260 with 220 in the G-code and header fails: %s" % cx.msgs)
+            cx = _Ctx()
+            check_nozzle_temp(cx, gt, {"temp": 220.0}, "PLA")
+            expect(cx.res == [True], "PLA preset 220 matching the G-code passes")
+            cx = _Ctx()
+            check_nozzle_temp(cx, gt, {"temp": None}, "PLA")
+            expect(cx.res == [False] and any("could not be determined" in m for m in cx.msgs), "an unknown preset temperature fails, not skips: %s" % cx.msgs)
+            # per-tool temperatures: T0 = first filament preset, T1 = second (header array by tool; M109 by ACTIVE tool)
+            gp = gc("tools.gcode", "; nozzle_temperature = 260,220\nSTART_PRINT EXTRUDER_TEMP=260 BED_TEMP=80\nM104 S280\nT0\nM104 S260\nM109 S260\n"
+                                   ";LAYER_CHANGE\nM104 S220\nT1\nM104 S240\nM109 S220\nM104 S220\n;LAYER_CHANGE\nM104 S999\n")
+            expect(gp.wait_temps(0) == [260.0] and gp.wait_temps(1) == [220.0], "M109 temps are keyed by the active tool, the M104 preheat before T1 is not T0's: %s/%s" % (gp.wait_temps(0), gp.wait_temps(1)))
+            cx = _Ctx()
+            check_tool_temps(cx, gp, [260.0, 220.0], "ABS+PLA")
+            expect(all(cx.res), "T0 ABS 260 and T1 PLA 220 match the presets: %s" % cx.msgs)
+            cx = _Ctx()
+            check_tool_temps(cx, gp, [220.0, 260.0], "swapped")
+            expect(not any(cx.res), "swapped preset order fails for both tools: %s" % cx.res)
+            # real K2 shape: no M109; T0 judged before the first layer marker, T1 at its toolchange layer
+            expect(gp.tool_set_temps == {0: [260.0], 1: [240.0, 220.0]},
+                   "per-tool M104 values: preheat before the select and values after the next layer marker are excluded: %s" % gp.tool_set_temps)
+            gk = gc("k2.gcode", "; nozzle_temperature = 260,220\nM104 S0 \nSTART_PRINT EXTRUDER_TEMP=260 BED_TEMP=80\nM104 S280\nT0\n"
+                                "M104 S260\n;LAYER_CHANGE\nG1 X1\nM104 S280\nT1\nM104 S240\nM104 S220\n;LAYER_CHANGE\n")
+            cx = _Ctx()
+            check_tool_temps(cx, gk, [260.0, 220.0], "ABS+PLA")
+            expect(all(cx.res) and len(cx.res) >= 4, "K2-shaped G-code (no M109) passes with real per-tool checks: %s" % cx.msgs)
+            cx = _Ctx()
+            check_tool_temps(cx, gk, [260.0, 260.0], "wrong-T1")
+            expect(not all(cx.res), "a T1 that really heats to 220 fails a 260 preset: %s" % cx.res)
+            # a no-T M104 right before the next T<n> select / toolchange marker, with no layer marker between, is the
+            # NEXT tool's preheat and must not become the current tool's value
+            gq = gc("pre.gcode", "; nozzle_temperature = 260,220\nSTART_PRINT EXTRUDER_TEMP=260 BED_TEMP=80\nT0\nM104 S260\nM104 S280\n"
+                                 "M8200 L I1\nT1\nM104 S220\n;LAYER_CHANGE\n")
+            expect(gq.tool_set_temps == {1: [220.0]},
+                   "preheat directly before a select / M8200 L is not attributed to the current tool: %s" % gq.tool_set_temps)
+            gq2 = gc("pre2.gcode", "START_PRINT EXTRUDER_TEMP=260 BED_TEMP=80\nT0\nM104 S260\nM104 S280\nT1\nM104 S220\n")
+            expect(gq2.tool_set_temps == {1: [220.0]}, "same-layer preheat before T1 is dropped, end of file confirms T1: %s" % gq2.tool_set_temps)
+            gn = gc("none.gcode", "; nozzle_temperature = 260,220\nT0\n;LAYER_CHANGE\nT1\n;LAYER_CHANGE\n")
+            cx = _Ctx()
+            check_tool_temps(cx, gn, [260.0, 220.0], "none")
+            expect(cx.res.count(False) == 2 and any("no per-tool nozzle temperature" in m for m in cx.msgs),
+                   "no G-code temperature for a tool is a clear FAIL, not silent: %s" % cx.msgs)
+            # shielded cleanup: a SIGINT/SIGTERM during the block is ignored, handlers come back afterwards
+            old = (signal.getsignal(signal.SIGINT), signal.getsignal(signal.SIGTERM))
+            hit = []
+            with shield_signals():
+                for sg in (signal.SIGINT, signal.SIGTERM):
+                    expect(signal.getsignal(sg) == signal.SIG_IGN, "%s is ignored inside the shield" % sg.name)
+                if os.name != "nt":
+                    try:
+                        os.kill(os.getpid(), signal.SIGINT)
+                        os.kill(os.getpid(), signal.SIGTERM)
+                        time.sleep(0.05)
+                    except BaseException as e:
+                        hit.append(e)
+            expect(not hit, "a second SIGINT/SIGTERM does not interrupt shielded cleanup: %s" % hit)
+            expect((signal.getsignal(signal.SIGINT), signal.getsignal(signal.SIGTERM)) == old, "signal handlers are restored")
+            # a Client whose server never answers initialize stops its own child and re-raises
+            import stat
+            stub = os.path.join(tmpd, "silent-server")
+            with open(stub, "w") as fh:
+                fh.write("#!/bin/sh\nexec sleep 300\n")
+            os.chmod(stub, os.stat(stub).st_mode | stat.S_IXUSR)
+            if os.name != "nt":
+                made = []
+                real_popen = subprocess.Popen
+                def spy(*a_, **k_):
+                    pr_ = real_popen(*a_, **k_)
+                    made.append(pr_)
+                    return pr_
+                subprocess.Popen = spy
+                try:
+                    try:
+                        orig_req = Client.req
+                        Client.req = lambda self_, m_, p_, t_: orig_req(self_, m_, p_, 1)
+                        Client(stub)
+                        expect(False, "Client(init timeout) should raise")
+                    except ScenarioTimeout:
+                        expect(made and made[0].poll() is not None, "a timed-out initialize leaves no child process behind")
+                    finally:
+                        Client.req = orig_req
+                finally:
+                    subprocess.Popen = real_popen
+                    for pr_ in made:
+                        if pr_.poll() is None:
+                            pr_.kill()
             fk = Reply(False, "---\nproject: acc-cfs-five-1\nname: cfs five\nfilaments:\n- slot: T1A\n---\nProject created with 5 spools on CFS.")
             expect(reply_warnings(fk) == [] and warn_text(fk) == "tool did not warn",
                    "project name containing cfs with no warnings reports did not warn: %s" % warn_text(fk))
@@ -2022,6 +2391,7 @@ def selftest():
 
 def main():
     args = parse_args()
+    apply_catalogs(args)
     if args.selftest:
         return selftest()
     chosen = selected(args)
@@ -2041,6 +2411,7 @@ def main():
         raise KeyboardInterrupt()
     signal.signal(signal.SIGTERM, on_term)
 
+    report_path = args.report or os.path.join(tempfile.gettempdir(), "acceptance-report.json")
     run = Run(args)
     results = []
     code = 0
@@ -2067,8 +2438,15 @@ def main():
             return 2
         run.disc = Disc(run.client)
         st = run.client.call("get_slicer_status", {}, 60)
+        if st.is_error:
+            print("FAIL FAST: get_slicer_status failed ([%s] %s); the Creality Print dialect is unknown, so the "
+                  "v72 by-layer crash guard cannot work." % (st.code, st.short(300)))
+            return 2
         f = st.front
         run.dialect = str(f.get("dialect") or "")
+        if not run.dialect and f.get("installed") is not False and f.get("supported") is not False:
+            print("FAIL FAST: get_slicer_status reported no dialect; the v72 by-layer crash guard cannot work.")
+            return 2
         print("\nSlicer: installed=%s supported=%s version=%s dialect=%s gui_running=%s" % (
             f.get("installed"), f.get("supported"), f.get("version"), run.dialect or "?", f.get("gui_running")))
         print("Creality Print dialect: %s%s" % (run.dialect or "unknown", (
@@ -2106,9 +2484,9 @@ def main():
     if results:
         print_table(results)
         try:
-            with open(args.report, "w") as fh:
+            with open(report_path, "w", encoding="utf-8") as fh:
                 json.dump({"bin": args.bin, "finished": time.strftime("%Y-%m-%d %H:%M:%S"), "results": results}, fh, indent=2)
-            print("Report written to %s" % args.report)
+            print("Report written to %s" % report_path)
         except OSError as e:
             print("could not write the report: %s" % e)
     code, reason = exit_decision(results, code)

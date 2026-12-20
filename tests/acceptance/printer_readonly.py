@@ -15,7 +15,7 @@ server is spawned as `<bin> mcp`):
 Python 3 standard library only. Usage:
 
     python3 tests/acceptance/printer_readonly.py --selftest   (no server, no network, no printer)
-    python3 tests/acceptance/printer_readonly.py [--printer k2plus-fe58]
+    python3 tests/acceptance/printer_readonly.py [--printer my-printer-id]
             [--report report.json] [--expect-json expect.json]
             [--unit T1] [--printer-profile "Creality K2 Plus 0.4 nozzle"]
 
@@ -105,6 +105,9 @@ CHECKS (each is PASS, FAIL or OBSERVE with notes; a table is printed at the end)
      "side_spool": {"material": "PLA", "catalog_id": "00001"}}
 replaces the default expectation.
 
+--printer defaults to None: if exactly one printer is registered in
+list_printers it is used, otherwise the script aborts and lists the ids.
+
 Arguments are discovered from each server's tools/list at startup (input
 schema property names) and printed, and the script fails fast, with a clear
 message, if a needed tool is missing.
@@ -123,6 +126,7 @@ import json
 import os
 import queue
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -201,10 +205,39 @@ _SECRET_RE = re.compile(
     r'(?i)("?(?:api[_-]?key|token|secret|password|authorization|bearer)"?\s*[:=]\s*)("[^"]*"|\'[^\']*\'|[^\s,}]+)')
 
 
+_SECRET_KEY_RE = re.compile(r"(?i)api[_-]?key|token|secret|password|authorization|bearer")
+
+
 def redact(text):
+    """Redact secret-like key/value pairs in a string (for log lines)."""
     if not isinstance(text, str):
         return text
     return _SECRET_RE.sub(lambda m: m.group(1) + "<redacted>", text)
+
+
+def redact_obj(obj):
+    """Redact a parsed structure: values under secret-like keys are replaced and
+    string values are passed through redact(). The result is always JSON-safe."""
+    if isinstance(obj, dict):
+        out = {}
+        for k, v in obj.items():
+            if _SECRET_KEY_RE.search(str(k)):
+                out[str(k)] = "<redacted>"
+            else:
+                out[str(k)] = redact_obj(v)
+        return out
+    if isinstance(obj, (list, tuple, set)):
+        return [redact_obj(v) for v in obj]
+    if isinstance(obj, str):
+        return redact(obj)
+    if obj is None or isinstance(obj, (bool, int, float)):
+        return obj
+    return redact(str(obj))
+
+
+def exe_default(path):
+    """Default binary path, with .exe appended on Windows."""
+    return path + ".exe" if os.name == "nt" else path
 
 
 def log(msg):
@@ -376,13 +409,23 @@ class McpClient:
         self.timeout = timeout
         self.alive = True
         self._q = queue.Queue()
+        kw = {}
+        if os.name == "nt":
+            kw["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+        else:
+            kw["start_new_session"] = True  # own process group: terminal Ctrl-C does not reach the child
         self.p = subprocess.Popen([exe, "mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                  stderr=subprocess.DEVNULL, text=True, bufsize=1)
+                                  stderr=subprocess.DEVNULL, text=True, bufsize=1,
+                                  encoding="utf-8", errors="replace", **kw)
         self._reader = threading.Thread(target=self._read_loop, daemon=True)
         self._reader.start()
-        self.req("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
-                                "clientInfo": {"name": "acc-printer-readonly", "version": "1"}})
-        self._send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        try:
+            self.req("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
+                                    "clientInfo": {"name": "acc-printer-readonly", "version": "1"}})
+            self._send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        except BaseException:
+            self._kill()
+            raise
 
     def _read_loop(self):
         try:
@@ -398,10 +441,24 @@ class McpClient:
         self.p.stdin.flush()
 
     def _kill(self):
-        """Kill only this client's own child process."""
+        """Kill only this client's own child process (and, while the child is still
+        running, its own process group, so slicer children are not orphaned)."""
         self.alive = False
         try:
+            if self.p.poll() is None:
+                if os.name == "nt":
+                    subprocess.run(["taskkill", "/F", "/T", "/PID", str(self.p.pid)],
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
+                else:
+                    os.killpg(self.p.pid, signal.SIGKILL)  # pgid == our child's pid (start_new_session)
+        except Exception:
+            pass
+        try:
             self.p.kill()
+        except Exception:
+            pass
+        try:
+            self.p.wait(timeout=10)
         except Exception:
             pass
 
@@ -430,14 +487,14 @@ class McpClient:
                 r = json.loads(line)
             except ValueError:
                 continue
-            if r.get("id") == mid:
+            if isinstance(r, dict) and r.get("id") == mid:
                 if "error" in r:
                     raise RuntimeError("%s %s error: %s" % (self.label, method, redact(json.dumps(r["error"]))))
                 return r.get("result", {})
 
     def list_tools(self):
         res = self.req("tools/list", {})
-        self.tools = {t["name"]: t for t in res.get("tools", [])}
+        self.tools = {t["name"]: t for t in (res.get("tools") or []) if isinstance(t, dict) and "name" in t}
         return self.tools
 
     def props(self, tool):
@@ -454,7 +511,8 @@ class McpClient:
 
     def _call(self, name, args, timeout=None):
         res = self.req("tools/call", {"name": name, "arguments": args}, timeout=timeout)
-        txt = "\n".join(c.get("text", "") for c in res.get("content", []) if c.get("type") == "text")
+        txt = "\n".join(c.get("text", "") for c in (res.get("content") or [])
+                        if isinstance(c, dict) and c.get("type") == "text")
         return bool(res.get("isError")), txt
 
     def close(self):
@@ -464,8 +522,9 @@ class McpClient:
             pass
         try:
             self.p.wait(timeout=10)
+            self.alive = False
         except Exception:
-            self.p.kill()
+            self._kill()
 
 
 class PrinterClient(McpClient):
@@ -542,7 +601,7 @@ def write_cube(path, size=20.0):
             out.append("      vertex %g %g %g" % v[i])
         out.append("    endloop\n  endfacet")
     out.append("endsolid cube")
-    with open(path, "w") as f:
+    with open(path, "w", encoding="utf-8") as f:
         f.write("\n".join(out) + "\n")
 
 
@@ -564,9 +623,47 @@ def parse_slots(fil_data):
 
 
 def is_defined(slot):
-    st = str(slot.get("status") or "").lower()
     mat = slot.get("material")
-    return bool(mat) and st not in ("undefined", "empty", "none", "unknown", "")
+    if not mat:
+        return False
+    if "status" not in slot or slot.get("status") is None:
+        return True  # material present and no status key: defined
+    return str(slot.get("status")).strip().lower() not in ("undefined", "empty", "none", "unknown", "")
+
+
+def slot_diffs(s, ex):
+    """Differences between a reported slot and its expectation; keys missing from the
+    expectation are skipped (never a KeyError)."""
+    d = is_defined(s)
+    diffs = []
+    if "defined" in ex and bool(ex["defined"]) != d:
+        diffs.append("defined=%s (expected %s)" % (d, ex["defined"]))
+    if d:
+        for k in ("material", "catalog_id"):
+            if k not in ex:
+                continue
+            got_v, want_v = s.get(k), ex[k]
+            if k == "catalog_id":
+                got_v, want_v = norm_catalog_id(got_v), norm_catalog_id(want_v)
+            if str(got_v) != str(want_v):
+                diffs.append("%s=%s (expected %s)" % (k, s.get(k), ex[k]))
+    return diffs
+
+
+def slot_prefix(slot):
+    """Letter-digit prefix of a slot id ("T1A" -> "T1")."""
+    m = re.match(r"^([A-Za-z]+\d+)", str(slot))
+    return m.group(1) if m else ""
+
+
+def unit_slots(spools_all, unit_id):
+    """Defined slots of a unit. The reply's unit id is matched literally; if no
+    slot carries that unit id, fall back to the letter-digit prefix of the slot id."""
+    sl = list(spools_all.values())
+    sel = [s for s in sl if s.get("_unit") == unit_id]
+    if not sel:
+        sel = [s for s in sl if slot_prefix(s.get("slot")) == unit_id]
+    return [s for s in sel if is_defined(s)]
 
 
 def num(v):
@@ -577,11 +674,15 @@ def num(v):
 
 
 def tool_temps_from_gcode(path):
-    """(header per-tool list or None, set of M104/M109 S values)."""
+    """(header per-tool list or None, initial-layer per-tool list or None, set of nozzle S values the print really
+    uses). An M104/M109 value that is followed by a T<n> select or an M8200 L toolchange marker before the next
+    layer marker is the NEXT tool's preheat (the machine start G-code, before the first select, always is) and is
+    left out; START_PRINT EXTRUDER_TEMP is the first tool's temperature and is included."""
     header = None
     init_layer = None
     sets = set()
-    with open(path, "r", errors="replace") as f:
+    pend = []   # values waiting for a layer marker (or the end of the file) to confirm them
+    with open(path, "r", encoding="utf-8", errors="replace") as f:
         for ln in f:
             m = re.match(r";\s*nozzle_temperature\s*=\s*(.+)", ln)
             if m and header is None:
@@ -589,9 +690,21 @@ def tool_temps_from_gcode(path):
             m = re.match(r";\s*nozzle_temperature_initial_layer\s*=\s*(.+)", ln)
             if m and init_layer is None:
                 init_layer = [num(x) for x in m.group(1).split(",")]
-            m = re.match(r"\s*M10[49]\b.*?\bS(\d+(?:\.\d+)?)", ln)
+            if re.match(r";\s*(LAYER_CHANGE|CHANGE_LAYER|LAYER:|layer num/total_layer_count)", ln, re.I):
+                sets.update(pend)
+                pend = []
+                continue
+            if re.match(r"\s*T\d+\b", ln) or re.match(r"\s*M8200\b.*\bL\b", ln):
+                pend = []
+                continue
+            m = re.match(r"\s*START_PRINT\b.*?\bEXTRUDER_TEMP=(\d+(?:\.\d+)?)", ln)
             if m:
                 sets.add(float(m.group(1)))
+                continue
+            m = re.match(r"\s*M10[49]\b.*?\bS(\d+(?:\.\d+)?)", ln)
+            if m:
+                pend.append(float(m.group(1)))
+    sets.update(pend)
     return header, init_layer, sets
 
 
@@ -606,17 +719,138 @@ def spool_keys(sc):
     return keys or set(DOC_SPOOL_KEYS)
 
 
+def track_job(open_jobs, job):
+    """Record a slice job id as a string (the server may send a number); returns the string id or None."""
+    if job is None or job == "":
+        return None
+    job = str(job)
+    if job not in open_jobs:
+        open_jobs.append(job)
+    return job
+
+
+def untrack_job(open_jobs, job):
+    """Remove a job id recorded by track_job, whatever type the caller holds."""
+    if job is not None and str(job) in open_jobs:
+        open_jobs.remove(str(job))
+
+
+def temp_window_verdict(defined, hdr, init, sets):
+    """Compare gcode temperatures with the defined spools' nozzle windows. Returns (status, note)."""
+    probs, notes = [], []
+    checked = set()   # tool indexes with at least one value compared to their own spool window
+    windows = [(num(s.get("nozzle_min_c")), num(s.get("nozzle_max_c"))) for s in defined]
+    for i, s in enumerate(defined):
+        lo, hi = windows[i]
+        if lo is None or hi is None:
+            notes.append("%s: spool has no nozzle_min_c/nozzle_max_c" % s["slot"])
+            continue
+        for label, arr in (("nozzle_temperature", hdr), ("initial_layer", init)):
+            if arr and i < len(arr) and arr[i] is not None:
+                checked.add(i)
+                if not (lo <= arr[i] <= hi):
+                    probs.append("%s tool %d (%s %s) %g outside %g-%g" % (label, i, s["slot"], s.get("material"), arr[i], lo, hi))
+                else:
+                    notes.append("tool %d %s %s=%g in %g-%g" % (i, s.get("material"), label, arr[i], lo, hi))
+            elif arr is None:
+                notes.append("no %s header" % label)
+    print_sets = [v for v in sorted(sets) if v >= MIN_PRINT_TEMP_C]
+    have_window = [w for w in windows if w[0] is not None and w[1] is not None]
+    if len(defined) == 1 and have_window:
+        # one tool: every print-level M104/M109 value belongs to it
+        lo, hi = windows[0]
+        for v in print_sets:
+            checked.add(0)
+            if not (lo <= v <= hi):
+                probs.append("M104/M109 S%g outside %g-%g of the only spool %s" % (v, lo, hi, defined[0]["slot"]))
+    elif have_window:
+        # M104/M109 cannot be attributed to a tool: each value must at least fit some spool's window
+        for v in print_sets:
+            if not any(lo <= v <= hi for lo, hi in have_window):
+                probs.append("M104/M109 S%g is in no spool's window" % v)
+    elif print_sets:
+        # no spool defines a window, so print-level M104/M109 values cannot be judged
+        notes.append("M104/M109 value check skipped: no defined spool has nozzle_min_c and nozzle_max_c")
+    notes.append("M104/M109 S values: %s" % sorted(sets))
+    unchecked = [defined[i]["slot"] for i in range(len(defined)) if i not in checked]
+    if probs:
+        return "FAIL", "; ".join(probs)
+    if unchecked:
+        return "OBSERVE", ("no per-tool temperature evidence for %s (no header value or "
+                           "attributable M104/M109 value found, or no spool window); %s" % (", ".join(unchecked), "; ".join(notes)))
+    return "PASS", "; ".join(notes)
+
+
+class _IgnoreInterrupts:
+    """Ignore SIGINT/SIGTERM while cleanup runs, so a second Ctrl-C cannot skip the deletes."""
+    def __enter__(self):
+        self.old = {}
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            try:
+                self.old[sig] = signal.signal(sig, signal.SIG_IGN)
+            except (ValueError, OSError):
+                pass
+        return self
+
+    def __exit__(self, *a):
+        for sig, h in self.old.items():
+            try:
+                signal.signal(sig, signal.SIG_DFL if h is None else h)
+            except (ValueError, OSError):
+                pass
+        return False
+
+
+def cleanup_slicer(sc, css, created, open_jobs):
+    """Delete the projects this run created and cancel its unfinished slice jobs. If the
+    slicer client is dead (for example after a timeout killed it) a fresh slicer client is
+    spawned just for this. Only recorded ids are touched."""
+    if not created and not open_jobs:
+        return
+    with _IgnoreInterrupts():
+        client, spawned = sc, None
+        if client is None or not client.alive or client.p.poll() is not None:
+            try:
+                spawned = client = SlicerClient(css)
+                log("  cleanup: slicer client was dead; respawned one to clean up")
+            except BaseException as ex:
+                log("  cleanup: could not respawn the slicer client (%s); projects %s were NOT deleted"
+                    % (redact(repr(ex)), ", ".join(created)))
+                return
+        try:
+            for job in list(open_jobs):
+                try:
+                    ce, ct = client.call("get_slice_status", {"job_id": job, "cancel": True}, timeout=30)
+                    # A respawned client has no memory of the dead client's jobs, so not_found is
+                    # expected here and is informational, not an error. The deletes below still run.
+                    if ce and "not_found" in str(ct).lower():
+                        log("  cleanup: slice job %s not found (info: unknown to this client, nothing to cancel)" % job)
+                    else:
+                        log("  cleanup: cancel slice job %s %s" % (job, "FAILED " + redact(ct[:120]) if ce else "requested"))
+                except Exception as ex:
+                    log("  cleanup: cancel slice job %s raised %s" % (job, redact(str(ex))))
+            for pid in created:
+                try:
+                    e, t = client.call("delete_project", {"project": pid, "confirm": pid})
+                    log("  cleanup: delete_project %s %s" % (pid, "FAILED " + redact(t[:120]) if e else "ok"))
+                except Exception as ex:
+                    log("  cleanup: delete_project %s raised %s" % (pid, redact(str(ex))))
+        finally:
+            if spawned is not None:
+                spawned.close()
+
+
 def run(args, res, report):
     """Run the checks, adding rows to res (created by main, so rows survive any
     exception) and notes to report."""
     expect = DEFAULT_EXPECT
     if args.expect_json:
-        with open(args.expect_json) as f:
+        with open(args.expect_json, encoding="utf-8") as f:
             expect = json.load(f)
     unit_id = args.unit or expect.get("unit", "T1")
     report.update({"started": time.strftime("%Y-%m-%dT%H:%M:%S"), "printer": args.printer, "notes": {}})
-    k2 = expand(os.environ.get("K2_BIN", "~/.creality-k2-mcp/bin/creality-k2-mcp"))
-    css = expand(os.environ.get("CSS_BIN", "~/.creality-slicer-mcp/bin/creality-slicer-mcp"))
+    k2 = expand(os.environ.get("K2_BIN", exe_default("~/.creality-k2-mcp/bin/creality-k2-mcp")))
+    css = expand(os.environ.get("CSS_BIN", exe_default("~/.creality-slicer-mcp/bin/creality-slicer-mcp")))
     for label, exe in (("K2_BIN", k2), ("CSS_BIN", css)):
         if not (os.path.isfile(exe) and os.access(exe, os.X_OK)):
             raise Abort("%s binary not found or not executable: %s" % (label, exe))
@@ -624,6 +858,7 @@ def run(args, res, report):
     pc = None
     sc = None
     created = []
+    open_jobs = []   # slice job ids not yet known to be finished or cancelled
     tmp = tempfile.mkdtemp(prefix="acc-printer-")
     try:
         pc = PrinterClient(k2)
@@ -660,6 +895,16 @@ def run(args, res, report):
             raise Abort("list_printers failed: " + redact(txt[:300]))
         plist = data.get("printers") or find_key(data, ["printers"]) or []
         me = None
+        if args.printer is None:
+            cands = [p for p in (plist if isinstance(plist, list) else []) if isinstance(p, dict)]
+            if len(cands) == 1:
+                args.printer = str(cands[0].get("id") or cands[0].get("name") or cands[0].get("printer_id") or "")
+                log("  --printer not given: using the only registered printer %r" % args.printer)
+                report["printer"] = args.printer
+            else:
+                ids = [str(p.get("id") or p.get("name") or p.get("printer_id") or "?") for p in cands]
+                raise Abort("--printer is required unless exactly one printer is registered; registered ids: %s"
+                            % (", ".join(ids) if ids else "(none)"))
         for p in plist if isinstance(plist, list) else []:
             if isinstance(p, dict) and args.printer in (p.get("id"), p.get("name"), p.get("printer_id")):
                 me = p
@@ -739,17 +984,7 @@ def run(args, res, report):
                 if s is None:
                     res.add("cfs_expect_" + sid, "OBSERVE", "slot not reported")
                     continue
-                d = is_defined(s)
-                diffs = []
-                if "defined" in ex and bool(ex["defined"]) != d:
-                    diffs.append("defined=%s (expected %s)" % (d, ex["defined"]))
-                if d:
-                    for k in ("material", "catalog_id"):
-                        got_v, want_v = s.get(k), ex[k]
-                        if k == "catalog_id":
-                            got_v, want_v = norm_catalog_id(got_v), norm_catalog_id(want_v)
-                        if k in ex and str(got_v) != str(want_v):
-                            diffs.append("%s=%s (expected %s)" % (k, s.get(k), ex[k]))
+                diffs = slot_diffs(s, ex)
                 res.add("cfs_expect_" + sid, "OBSERVE", "matches expectation" if not diffs else "MISMATCH " + "; ".join(diffs))
             es = expect.get("side_spool")
             if es:
@@ -764,8 +999,7 @@ def run(args, res, report):
         report["notes"]["slots"] = {k: {kk: vv for kk, vv in v.items() if kk != "_unit"} for k, v in spools_all.items()}
 
         # ---- 4/5/6 slicer handoff, temps, local gcode parse
-        defined = sorted([s for s in spools_all.values() if s["_unit"] == unit_id and is_defined(s)],
-                         key=lambda s: str(s["slot"]))
+        defined = sorted(unit_slots(spools_all, unit_id), key=lambda s: str(s["slot"]))
         gcode_for_inspect = None
         if len(defined) < 1:
             res.add("handoff", "FAIL", "no defined slots in unit %s to build a project from" % unit_id)
@@ -789,10 +1023,12 @@ def run(args, res, report):
             def cancel_job(job):
                 """Cancel this run's own slice job (slicer side only)."""
                 if not job or not sc.alive:
-                    return
+                    return  # a dead client: the final cleanup respawns one and cancels open_jobs
                 try:
                     ce, ct = sc.call("get_slice_status", {"job_id": job, "cancel": True}, timeout=30)
                     log("  cleanup: cancel slice job %s %s" % (job, "FAILED " + redact(ct[:120]) if ce else "requested"))
+                    if not ce:
+                        untrack_job(open_jobs, job)
                     time.sleep(2)
                 except Exception as ex:
                     log("  cleanup: cancel slice job %s raised %s" % (job, ex))
@@ -825,6 +1061,8 @@ def run(args, res, report):
                 ar = sc.pick("slice_project", "arrange")
                 if ar:
                     sa[ar] = True  # by object needs ~64 mm spacing; no explicit positions are given
+                else:
+                    log("  NOTE: slice_project has no 'arrange' parameter in its schema; by-object spacing cannot be requested")
                 bg = sc.pick("slice_project", "background")
                 if bg:
                     sa[bg] = True
@@ -833,21 +1071,25 @@ def run(args, res, report):
                     if w:
                         sa[w] = 60
                 job = None
+                no_arrange_note = "" if ar else (" (slice_project's schema has no 'arrange' parameter, so the by-object check "
+                                                 "could not request spacing; the failure may be an overlap, not a handoff bug)")
                 try:
                     e3, t3 = sc.call("slice_project", sa, timeout=120)
                     deadline = time.time() + SLICE_DEADLINE_S
                     sw = sc.pick("get_slice_status", "wait")
                     while True:
                         d3, _ = parse_reply(t3)
-                        job = d3.get("job_id") or job
+                        job = track_job(open_jobs, d3.get("job_id")) or job
                         if e3:
-                            return d3, t3, "slice failed: " + redact(t3[:300])
+                            return d3, t3, "slice failed: " + redact(t3[:300]) + no_arrange_note
                         ho = d3.get("handoff")
                         if isinstance(ho, list) and ho:
+                            untrack_job(open_jobs, job)
                             return d3, t3, None
                         state = str(d3.get("state") or "").lower()
                         if state in SLICE_TERMINAL_STATES:
-                            return d3, t3, "slice ended in state %r without a handoff" % state
+                            untrack_job(open_jobs, job)
+                            return d3, t3, "slice ended in state %r without a handoff" % state + no_arrange_note
                         if not job or "get_slice_status" not in stools:
                             return d3, t3, "no handoff and no job_id to poll (state=%r)" % (state or None)
                         if time.time() > deadline:
@@ -906,6 +1148,9 @@ def run(args, res, report):
                     res.add("handoff_" + tag, "FAIL", "no handoff[0].tools in slice reply")
                     return None
                 probs = []
+                if any(not isinstance(x, dict) for x in tools):
+                    probs.append("handoff tools contain non-map entries")
+                    tools = [x if isinstance(x, dict) else {} for x in tools]
                 if len(tools) != len(order):
                     probs.append("tools=%d spools=%d" % (len(tools), len(order)))
                 for i, s in enumerate(order[:len(tools)]):
@@ -953,26 +1198,8 @@ def run(args, res, report):
                 # 5 temperature window
                 if gp and os.path.isfile(gp):
                     hdr, init, sets = tool_temps_from_gcode(gp)
-                    probs, notes = [], []
-                    for i, s in enumerate(defined):
-                        lo, hi = num(s.get("nozzle_min_c")), num(s.get("nozzle_max_c"))
-                        if lo is None or hi is None:
-                            notes.append("%s: spool has no nozzle_min_c/nozzle_max_c" % s["slot"])
-                            continue
-                        for label, arr in (("nozzle_temperature", hdr), ("initial_layer", init)):
-                            if arr and i < len(arr) and arr[i] is not None:
-                                if not (lo <= arr[i] <= hi):
-                                    probs.append("%s tool %d (%s %s) %g outside %g-%g" % (label, i, s["slot"], s.get("material"), arr[i], lo, hi))
-                                else:
-                                    notes.append("tool %d %s %s=%g in %g-%g" % (i, s.get("material"), label, arr[i], lo, hi))
-                            elif arr is None:
-                                notes.append("no %s header" % label)
-                    windows = [(num(s.get("nozzle_min_c")), num(s.get("nozzle_max_c"))) for s in defined]
-                    for v in sorted(sets):
-                        if v >= MIN_PRINT_TEMP_C and not any(lo is not None and lo <= v <= hi for lo, hi in windows):
-                            probs.append("M104/M109 S%g is in no spool's window" % v)
-                    notes.append("M104/M109 S values: %s" % sorted(sets))
-                    res.add("temp_window", "FAIL" if probs else "PASS", "; ".join(probs) if probs else "; ".join(notes))
+                    tw_status, tw_note = temp_window_verdict(defined, hdr, init, sets)
+                    res.add("temp_window", tw_status, tw_note)
                 else:
                     res.add("temp_window", "OBSERVE", "gcode_path missing or not a local file: %r" % gp)
 
@@ -1034,14 +1261,8 @@ def run(args, res, report):
                     ", ".join(pc.calls)))
         report["notes"]["status_after"] = after
     finally:
-        # rule 5: always delete the projects this run created
-        if sc is not None:
-            for pid in created:
-                try:
-                    e, t = sc.call("delete_project", {"project": pid, "confirm": pid})
-                    log("  cleanup: delete_project %s %s" % (pid, "FAILED " + redact(t[:120]) if e else "ok"))
-                except Exception as ex:
-                    log("  cleanup: delete_project %s raised %s" % (pid, ex))
+        # rule 5: always delete the projects this run created (and cancel open jobs)
+        cleanup_slicer(sc, css, created, open_jobs)
         for c in (pc, sc):
             if c is not None:
                 c.close()
@@ -1088,8 +1309,8 @@ def execute(args, runner, res, report):
                                          sum(1 for r in res.rows if r["status"] == "OBSERVE")))
     if args.report:
         try:
-            with open(args.report, "w") as f:
-                json.dump(json.loads(redact(json.dumps(report, default=str))), f, indent=2)
+            with open(args.report, "w", encoding="utf-8") as f:
+                json.dump(redact_obj(report), f, indent=2)
             log("report written to %s" % args.report)
         except Exception as ex:
             log("could not write report: %s" % ex)
@@ -1146,6 +1367,96 @@ def selftest():
     check("norm_catalog_id('03001') == '03001'", norm_catalog_id("03001") == "03001")
     check("norm_catalog_id(None) is None", norm_catalog_id(None) is None)
 
+    # redaction keeps JSON valid and the report file readable
+    red = redact_obj({"token": "abc", "n": {"api_key": "k", "ok": "x", "items": [{"password": "p"}, "Bearer: zz"]}})
+    check("redact_obj hides secret keys", red["token"] == "<redacted>" and red["n"]["api_key"] == "<redacted>"
+          and red["n"]["items"][0]["password"] == "<redacted>" and red["n"]["ok"] == "x")
+    tmpr = tempfile.mkdtemp(prefix="acc-printer-selftest-")
+    rpp = os.path.join(tmpr, "r.json")
+    try:
+        def secret_runner(args, res, report):
+            report["notes"] = {"token": "abc", "inner": {"secret": "s", "msg": 'x "token": "abc" y'}}
+            res.add("c", "PASS", 'note with "token": "abc"')
+        res2, rep2 = Results(), {}
+        execute(argparse.Namespace(report=rpp), secret_runner, res2, rep2)
+        try:
+            with open(rpp, encoding="utf-8") as f:
+                back = json.load(f)
+            check("report with secret-like key is valid JSON", back["notes"]["token"] == "<redacted>"
+                  and "abc" not in json.dumps(back) and bool(back["checks"]))
+        except Exception:
+            check("report with secret-like key is valid JSON", False)
+    finally:
+        try:
+            os.remove(rpp)
+        except OSError:
+            pass
+        try:
+            os.rmdir(tmpr)
+        except OSError:
+            pass
+
+    check("is_defined: material, no status key", is_defined({"slot": "T1A", "material": "PLA"}))
+    check("is_defined: material, status undefined", not is_defined({"material": "PLA", "status": "undefined"}))
+    check("is_defined: no material", not is_defined({"slot": "T1B", "status": "defined"}))
+    sp = {"T1A": {"slot": "T1A", "material": "ABS", "_unit": "unit-1"},
+          "T1B": {"slot": "T1B", "_unit": "unit-1"},
+          "T2A": {"slot": "T2A", "material": "PLA", "_unit": "unit-2"}}
+    check("unit fallback to slot prefix", [s["slot"] for s in unit_slots(sp, "T1")] == ["T1A"])
+    sp["T1A"]["_unit"] = "T1"
+    check("unit literal match still works", [s["slot"] for s in unit_slots(sp, "T1")] == ["T1A"])
+
+    # expect-json slots lacking material/catalog_id must not raise
+    try:
+        d1 = slot_diffs({"slot": "T1A", "material": "ABS"}, {"defined": True})
+        d2 = slot_diffs({"slot": "T1A", "material": "ABS", "catalog_id": 3001}, {"material": "ABS", "catalog_id": "03001"})
+        d3 = slot_diffs({"slot": "T1A", "material": "PLA"}, {"material": "ABS"})
+        ok = d1 == [] and d2 == [] and len(d3) == 1
+    except KeyError:
+        ok = False
+    check("expect slot without material/catalog_id does not raise", ok)
+    check("redact keeps plain text", redact("hello") == "hello")
+
+    oj = []
+    j = track_job(oj, 42)
+    check("track_job stores numeric id as str", oj == ["42"] and j == "42")
+    track_job(oj, "42")
+    check("track_job does not duplicate", oj == ["42"])
+    untrack_job(oj, 42)
+    check("untrack_job removes numeric id", oj == [])
+    track_job(oj, 7)
+    untrack_job(oj, "7")
+    check("untrack_job removes str id", oj == [])
+    check("track_job ignores empty id", track_job(oj, None) is None and oj == [])
+    nowin = [{"slot": "T1A", "material": "PLA"}, {"slot": "T1B", "material": "ABS"}]
+    st, _ = temp_window_verdict(nowin, None, None, {220.0, 250.0})
+    check("temp_window: no spool windows is not FAIL", st == "OBSERVE")
+    win = [{"slot": "T1A", "material": "PLA", "nozzle_min_c": 190, "nozzle_max_c": 230},
+           {"slot": "T1B", "material": "ABS", "nozzle_min_c": 240, "nozzle_max_c": 270}]
+    st, _ = temp_window_verdict(win, [210, 255], None, {210.0, 255.0})
+    check("temp_window: values inside windows PASS", st == "PASS")
+    st, _ = temp_window_verdict(win, [210, 255], None, {300.0})
+    check("temp_window: value in no window FAIL", st == "FAIL")
+    # an M104 before a tool's T<n> select is the NEXT tool's preheat: never judged as printed, no spurious FAIL
+    tmpg = tempfile.mkdtemp(prefix="acc-printer-selftest-")
+    gpath = os.path.join(tmpg, "t.gcode")
+    try:
+        with open(gpath, "w") as fh:
+            fh.write("; nozzle_temperature = 210,255\nM104 S0\nSTART_PRINT EXTRUDER_TEMP=210 BED_TEMP=50\nM104 S300\nT0\n"
+                     "M104 S210\n;LAYER_CHANGE\nM104 S300\nT1\nM104 S255\n;LAYER_CHANGE\n")
+        gh, gi, gs = tool_temps_from_gcode(gpath)
+        check("tool_temps: preheats before a select are excluded", gs == {210.0, 255.0})
+        st, _ = temp_window_verdict(win, gh, gi, gs)
+        check("temp_window: preheat before a select is not a FAIL", st == "PASS")
+        st, _ = temp_window_verdict(win, gh, gi, gs | {300.0})
+        check("temp_window: out-of-window value after a select is still FAIL", st == "FAIL")
+    finally:
+        try:
+            os.remove(gpath)
+            os.rmdir(tmpg)
+        except OSError:
+            pass
+
     for line in ("by object: By object", "by object (By object)", "by object"):
         check("enum_key(%r) == 'by object'" % line, enum_key(line) == "by object")
 
@@ -1162,7 +1473,7 @@ def selftest():
         code = execute(ns, fake_runner, res, report)
         check("fake exception gives exit code 1", code == 1)
         try:
-            with open(rp) as f:
+            with open(rp, encoding="utf-8") as f:
                 rows = json.load(f).get("checks", [])
         except Exception:
             rows = []
@@ -1183,7 +1494,8 @@ def selftest():
 
 def main():
     ap = argparse.ArgumentParser(description="Read-only printer acceptance test (never prints).")
-    ap.add_argument("--printer", default="k2plus-fe58")
+    ap.add_argument("--printer", default=None,
+                    help="printer id (default: the only registered printer, else abort listing the ids)")
     ap.add_argument("--printer-profile", default="Creality K2 Plus 0.4 nozzle")
     ap.add_argument("--unit", default=None, help="CFS unit to build the project from (default from expectation, T1)")
     ap.add_argument("--report", default=None, help="write a JSON report here")
@@ -1192,6 +1504,15 @@ def main():
     args = ap.parse_args()
     if args.selftest:
         return selftest()
+    # SIGTERM behaves like Ctrl-C so the cleanup (delete projects, kill own children) runs.
+    # The window between installing this and execute()'s try block is a few bytecodes and no
+    # project, process or job exists yet, so an interrupt there leaves nothing to clean up.
+    def _term(signum, frame):
+        raise KeyboardInterrupt()
+    try:
+        signal.signal(signal.SIGTERM, _term)
+    except (ValueError, OSError):
+        pass
     return execute(args, run, Results(), {"checks": []})
 
 
