@@ -84,6 +84,17 @@ creality-slicer-mcp update
 
 Checks GitHub for a newer release, replaces the binary and refreshes the guide skill copies this program wrote. A development build (`dev`) does not update itself. `update --from <file>` swaps in a binary that was already downloaded and verified. Restart your AI client afterwards.
 
+## Build from source (Apple silicon)
+
+For people building from a checkout of this repository on an Apple silicon Mac:
+
+```sh
+scripts/install-local.sh --dry-run   # build and test only, install nothing
+scripts/install-local.sh
+```
+
+The script refuses a detached HEAD, warns about uncommitted changes, builds with Go, ad-hoc signs the binary, runs `version` on it, and only then installs it to `~/.creality-slicer-mcp/bin` (set `CSS_INSTALL_DIR` to change that). The previous binary is kept as `creality-slicer-mcp.prev`, and nothing else in that folder is touched. The build reports version `dev`, so `update` never replaces it. It prints the embedded git revision next to `HEAD`, lists processes still running the old code and shows the rollback command; it never stops anything. Restart your AI client fully afterwards.
+
 ## Uninstall
 
 ```sh
