@@ -32,10 +32,12 @@ func (t *processTree) kill(cmd *exec.Cmd) error {
 
 func (t *processTree) close() {}
 
-// exitCodeOf reports a signal death as the negative signal number.
-func exitCodeOf(state *os.ProcessState) int32 {
+// exitStatusOf reports how a process ended: a signal death is Signaled with
+// the signal number (and exit code 0); otherwise the 0-255 exit status is
+// normalized to the signed code the CLI returned.
+func exitStatusOf(state *os.ProcessState) (code int32, sig int, signaled bool) {
 	if ws, ok := state.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
-		return -int32(ws.Signal())
+		return 0, int(ws.Signal()), true
 	}
-	return int32(state.ExitCode())
+	return unixExitCode(state.ExitCode()), 0, false
 }

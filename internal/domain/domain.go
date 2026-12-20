@@ -28,7 +28,8 @@ const (
 // Environment variables read by the MCP server at startup. TRANSPORT and ADDR
 // (see DefaultEnv) belong to the framework and are read in main.go.
 const (
-	// EnvCmd is the optional absolute path of CrealityPrint.exe. Unset means
+	// EnvCmd is the optional absolute path of the Creality Print executable
+	// (on macOS also the Creality Print.app bundle). Unset means
 	// the installed Creality Print is detected.
 	EnvCmd = "CREALITY_SLICER_MCP_CMD"
 	// EnvTransport selects how MCP is served: stdio (default) or http.
@@ -121,7 +122,7 @@ func InstallDir() (string, error) {
 
 // Settings is the MCP server's runtime configuration.
 type Settings struct {
-	// Cmd is the CrealityPrint.exe named by CREALITY_SLICER_MCP_CMD; empty
+	// Cmd is the Creality Print executable named by CREALITY_SLICER_MCP_CMD; empty
 	// means detect the installed Creality Print.
 	Cmd string
 	// Transport is "stdio" or "http" (TRANSPORT; default stdio).
@@ -164,10 +165,11 @@ func SettingsFromEnv() (Settings, error) {
 		}
 	}
 	if v := strings.TrimSpace(os.Getenv(EnvCmd)); v != "" {
-		if err := ValidateCmd(v); err != nil {
+		resolved, err := ResolveCmd(v)
+		if err != nil {
 			return s, fmt.Errorf("%s: %w", EnvCmd, err)
 		}
-		s.Cmd = v
+		s.Cmd = resolved
 	}
 	return s, nil
 }
@@ -185,21 +187,47 @@ func validateListenAddr(addr string) error {
 	return nil
 }
 
-// ValidateCmd checks a CrealityPrint.exe path override: it must be absolute,
-// exist and be a file.
-func ValidateCmd(path string) error {
+// macAppExe is where the executable sits inside a Creality Print.app bundle.
+var macAppExe = filepath.Join("Contents", "MacOS", "CrealityPrint")
+
+// ResolveCmd checks a Creality Print executable override and returns the file
+// to run. The path must be absolute and exist; any existing file is accepted
+// (a .cmd or .bat shim and a symlink work too). On macOS it may also be the
+// .app bundle, which resolves to Contents/MacOS/CrealityPrint inside it.
+func ResolveCmd(path string) (string, error) {
+	return resolveCmd(path, runtime.GOOS)
+}
+
+// resolveCmd is ResolveCmd for a given GOOS, so tests can cover the macOS
+// branch anywhere. Only "darwin" resolves a .app folder.
+func resolveCmd(path, goos string) (string, error) {
 	if !filepath.IsAbs(path) {
-		return fmt.Errorf("%q is not an absolute path", path)
+		return "", fmt.Errorf("%q is not an absolute path", path)
 	}
+	path = filepath.Clean(path)
 	info, err := os.Stat(path)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return fmt.Errorf("%q does not exist", path)
+			return "", fmt.Errorf("%q does not exist", path)
 		}
-		return fmt.Errorf("%q cannot be read: %v", path, err)
+		return "", fmt.Errorf("%q cannot be read: %v", path, err)
 	}
 	if info.IsDir() {
-		return fmt.Errorf("%q is a folder, not a file", path)
+		if goos != "darwin" || !strings.EqualFold(filepath.Ext(path), ".app") {
+			return "", fmt.Errorf("%q is a folder, not a file", path)
+		}
+		inner := filepath.Join(path, macAppExe)
+		fi, err := os.Stat(inner)
+		if err != nil || fi.IsDir() {
+			return "", fmt.Errorf("%q is an app bundle without %s", path, filepath.ToSlash(macAppExe))
+		}
+		return inner, nil
 	}
-	return nil
+	return path, nil
+}
+
+// ValidateCmd checks a Creality Print executable override; see ResolveCmd.
+func ValidateCmd(path string) error {
+	_, err := ResolveCmd(path)
+	return err
 }

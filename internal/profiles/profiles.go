@@ -74,7 +74,7 @@ var (
 )
 
 // Roots are the directories the bundles live in. The caller takes them from
-// slicer.Install: InstallProfiles is <install>\resources\profiles and DataDir
+// slicer.Install: InstallProfiles is <install>\resources\profiles (<app>/Contents/Resources/profiles in a macOS bundle; see slicer.Install.ResourcesDir) and DataDir
 // is the per-user data folder (its "system" folder is the GUI's copy of the
 // bundle, its "user" folder holds the user's presets).
 type Roots struct {

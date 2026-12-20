@@ -182,7 +182,7 @@ func (k appDataCheck) Run(ctx context.Context) doctor.Result {
 // openProfiles opens the bundles of an install.
 func (c *creality) openProfiles(in slicer.Install) (Profiles, error) {
 	return c.deps.OpenProfiles(profiles.Roots{
-		InstallProfiles: filepath.Join(in.Dir, "resources", "profiles"),
+		InstallProfiles: filepath.Join(in.ResourcesDir(), "profiles"),
 		DataDir:         in.DataDir,
 		Bundle:          in.ProfileRoot,
 	})
@@ -237,7 +237,7 @@ func (k tooltipCheck) Run(ctx context.Context) doctor.Result {
 	if err != nil {
 		return doctor.Result{Name: k.Name(), Status: doctor.Fail, Detail: "the embedded settings catalog cannot be loaded: " + err.Error()}
 	}
-	dir := filepath.Join(in.Dir, "resources", "i18n")
+	dir := filepath.Join(in.ResourcesDir(), "i18n")
 	texts, err := k.c.deps.LoadTexts(dir)
 	if err != nil {
 		return doctor.Result{Name: k.Name(), Status: doctor.Warn,

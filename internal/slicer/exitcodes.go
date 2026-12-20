@@ -1,6 +1,9 @@
 package slicer
 
-import "fmt"
+import (
+	"fmt"
+	"syscall"
+)
 
 // ExitCode is one entry of the CLI exit code table
 // (v7.2.1:src/libslic3r/Utils.hpp, dev_docs/10-cli.md sections 9 and 15.7).
@@ -135,4 +138,45 @@ var exitCodeByValue73 = func() map[int32]ExitCode {
 func LookupExitCode73(code int32) (ExitCode, bool) {
 	e, ok := exitCodeByValue73[code]
 	return e, ok
+}
+
+// unixExitCode turns the 0-255 exit status of a Unix process into the signed
+// code the CLI returned: the CLI exits with negative values (-2 arrives as
+// 254), so 128-255 map to the int8 value. Codes 0-127 are unchanged. Signal
+// deaths are not exit codes on Unix; they are reported separately.
+func unixExitCode(status int) int32 {
+	if status >= 128 && status <= 255 {
+		return int32(int8(uint8(status)))
+	}
+	return int32(status)
+}
+
+// windowsExitCode turns the unsigned exit code of a Windows process
+// (0xFFFFFFFE for -2, 0xC0000005 for a crash) into the signed int32.
+func windowsExitCode(raw uint32) int32 { return int32(raw) }
+
+// signalNames names the signals a crashed slicer dies from.
+var signalNames = map[int]string{
+	int(syscall.SIGHUP):  "SIGHUP",
+	int(syscall.SIGINT):  "SIGINT",
+	int(syscall.SIGQUIT): "SIGQUIT",
+	int(syscall.SIGILL):  "SIGILL",
+	int(syscall.SIGTRAP): "SIGTRAP",
+	int(syscall.SIGABRT): "SIGABRT",
+	int(syscall.SIGBUS):  "SIGBUS",
+	int(syscall.SIGFPE):  "SIGFPE",
+	int(syscall.SIGKILL): "SIGKILL",
+	int(syscall.SIGSEGV): "SIGSEGV",
+	int(syscall.SIGPIPE): "SIGPIPE",
+	int(syscall.SIGALRM): "SIGALRM",
+	int(syscall.SIGTERM): "SIGTERM",
+}
+
+// SignalName returns the name of a signal number (11 -> SIGSEGV); unnamed
+// signals are reported as "signal N".
+func SignalName(sig int) string {
+	if n, ok := signalNames[sig]; ok {
+		return n
+	}
+	return fmt.Sprintf("signal %d", sig)
 }

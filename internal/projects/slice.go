@@ -183,7 +183,13 @@ func slicerError(res slicer.Result, err error, extraHint string) *Error {
 		hint = extraHint
 	}
 	e := errf(CodeSlicerError, hint, "%s", firstNonEmpty(o.Message, "the slicer failed"))
-	e.Fields = map[string]any{"outcome": o.Code, "exit_name": o.Name, "exit_code": res.ExitCode, "output_tail": strings.TrimSpace(res.Stderr + "\n" + res.Stdout)}
+	e.Fields = map[string]any{"outcome": o.Code, "exit_name": o.Name, "output_tail": strings.TrimSpace(res.Stderr + "\n" + res.Stdout)}
+	if res.Signaled {
+		e.Fields["signaled"] = true
+		e.Fields["signal"] = res.Signal
+	} else {
+		e.Fields["exit_code"] = res.ExitCode
+	}
 	if res.CrashName != "" {
 		e.Fields["crash_name"] = res.CrashName
 	}

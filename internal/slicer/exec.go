@@ -27,6 +27,11 @@ type ExecResult struct {
 	// ExitCode is the signed exit code (a Windows process reports 0xFFFFFFFE
 	// for -2 and 0xC0000005 for a crash; both come back as negative int32).
 	ExitCode int32
+	// Signaled is true when a Unix process died from a signal; Signal is its
+	// number. ExitCode is 0 then and carries no signal. Always false on
+	// Windows.
+	Signaled bool
+	Signal   int
 	// Killed is true when Exec ended the process (and its children) because
 	// the context finished first.
 	Killed bool
@@ -91,7 +96,8 @@ func (OSExec) Run(ctx context.Context, spec ExecSpec) (ExecResult, error) {
 			return ExecResult{}, fmt.Errorf("could not run %s: %w", spec.Exe, err)
 		}
 	}
-	return ExecResult{ExitCode: exitCodeOf(cmd.ProcessState), Killed: killed.Load()}, nil
+	code, sig, signaled := exitStatusOf(cmd.ProcessState)
+	return ExecResult{ExitCode: code, Signaled: signaled, Signal: sig, Killed: killed.Load()}, nil
 }
 
 // refuseRealProgramUnderTest makes a test binary unable to start any program

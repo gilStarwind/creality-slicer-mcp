@@ -46,10 +46,12 @@ const dataLockTimeout = 60 * time.Second
 // a stale mirror is removed and the slicer reads the install's own profiles.
 // The application's folder is only read.
 //
-// The folder is shared by every run of every server: a run holds a shared lock
-// (<data>\.lock) for its whole life, and the mirror step, which replaces or
-// removes the system folder a running slicer reads, takes the lock
-// exclusively, so it waits for runs that are going and no two mirrors overlap.
+// The folder is shared by every run of every server. A run holds a shared lock
+// on <data>/.mcp.lock for its whole life. The file is named .mcp.lock so it
+// does not collide with the slicer's own .lock file in the same folder. The
+// mirror step replaces or removes the system folder a running slicer reads, so
+// it takes the lock exclusively: it waits for runs that are going, and no two
+// mirrors overlap.
 func (r *Runner) prepareDataDir() (release func(), err error) {
 	dd, ok := r.Dialect.(dataDirDialect)
 	if !ok {
@@ -66,7 +68,7 @@ func (r *Runner) prepareDataDir() (release func(), err error) {
 		return nil, fmt.Errorf("could not create the slicer data folder: %w", err)
 	}
 	dst := filepath.Join(base, "system")
-	lockPath := filepath.Join(r.DataDir, ".lock")
+	lockPath := filepath.Join(r.DataDir, ".mcp.lock")
 	lockOnce := func(exclusive bool) (*flock.Flock, error) {
 		fl := flock.New(lockPath)
 		ctx, cancel := context.WithTimeout(context.Background(), dataLockTimeout)
