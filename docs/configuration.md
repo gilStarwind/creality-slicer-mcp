@@ -15,9 +15,9 @@ configuration:
 | `ADDR` | `127.0.0.1:8080` | Listen address when `TRANSPORT=http`. |
 | `CREALITY_SLICER_MCP_ONLY_TEXT_FEEDBACK` | unset (screenshots on) | `1` (or `true`, `yes`, `on`) leaves the automatic screenshots out of the replies of the tools that change a project; `0` (or `false`, `no`, `off`) keeps them. It wins over the tools' `include_screenshot` argument. `get_view` still draws: asking for a picture is not feedback. |
 
-Slicing needs Creality Print 7.3 or 7.2 on Windows or on macOS. As far as we know the Creality Print build for macOS
-is Apple silicon only, and macOS support is experimental and untested on
-Intel. On Linux the server
+Slicing needs Creality Print 7.3 or 7.2 on Windows or on an Apple silicon Mac. macOS support is new and
+experimental. Intel Macs are not supported (Creality's macOS build is Apple
+silicon only). On Linux the server
 installs and answers, but reports that it cannot slice, and
 `CREALITY_SLICER_MCP_CMD` does not change that. The server keeps its own data
 (projects, cache) in `~/.creality-slicer-mcp` on every platform, so on macOS
