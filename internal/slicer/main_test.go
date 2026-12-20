@@ -33,6 +33,7 @@ func TestMain(m *testing.M) {
 //	       line to stdout, HELPER_STDERR to stderr, exit HELPER_EXIT (default 0)
 //	sleep  print "started" and sleep for an hour
 //	tree   start a "sleep" copy of itself, write its pid to HELPER_PIDFILE, sleep
+//	signal die from the signal number in HELPER_SIGNAL (Unix only)
 //	dump   write HELPER_DUMP (a fake crash dump) and exit like an access violation
 func helperMain(mode string) {
 	args := os.Args[1:]
@@ -66,6 +67,9 @@ func helperMain(mode string) {
 		}
 		code, _ := strconv.Atoi(os.Getenv("HELPER_EXIT"))
 		os.Exit(code)
+	case "signal":
+		helperRaiseSignal(os.Getenv("HELPER_SIGNAL"))
+		os.Exit(93) // not reached on Unix; Windows has no signals
 	case "sleep":
 		fmt.Println("started")
 		time.Sleep(2 * time.Minute) // a failed kill must not leak a process for long

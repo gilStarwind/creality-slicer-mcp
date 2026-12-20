@@ -10,14 +10,18 @@ configuration:
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `CREALITY_SLICER_MCP_CMD` | auto-detected | Absolute path of `CrealityPrint.exe`, when Creality Print is installed somewhere the server does not find it. It must be an absolute path to an existing file. |
+| `CREALITY_SLICER_MCP_CMD` | auto-detected | Absolute path of the Creality Print executable (`CrealityPrint.exe` on Windows; on macOS the `Creality Print.app` or the `CrealityPrint` binary in its `Contents/MacOS` folder), when Creality Print is installed somewhere the server does not find it. It must be an absolute path to an existing file. |
 | `TRANSPORT` | `stdio` | `http` serves MCP over Streamable HTTP instead. |
 | `ADDR` | `127.0.0.1:8080` | Listen address when `TRANSPORT=http`. |
 | `CREALITY_SLICER_MCP_ONLY_TEXT_FEEDBACK` | unset (screenshots on) | `1` (or `true`, `yes`, `on`) leaves the automatic screenshots out of the replies of the tools that change a project; `0` (or `false`, `no`, `off`) keeps them. It wins over the tools' `include_screenshot` argument. `get_view` still draws: asking for a picture is not feedback. |
 
-Slicing needs Creality Print on Windows; on macOS and Linux the server
+Slicing needs Creality Print 7.3 or 7.2 on Windows or on macOS. As far as we know the Creality Print build for macOS
+is Apple silicon only, and macOS support is experimental and untested on
+Intel. On Linux the server
 installs and answers, but reports that it cannot slice, and
-`CREALITY_SLICER_MCP_CMD` does not change that.
+`CREALITY_SLICER_MCP_CMD` does not change that. The server keeps its own data
+(projects, cache) in `~/.creality-slicer-mcp` on every platform, so on macOS
+that is `/Users/<you>/.creality-slicer-mcp`.
 
 Use `CREALITY_SLICER_MCP_ONLY_TEXT_FEEDBACK=1` for a client that cannot show images or when replies must stay small. Any other value than the ones listed stops the server at startup like the other variables.
 
@@ -41,6 +45,10 @@ not `host:port`. For example, a client entry that names the slicer explicitly:
   }
 }
 ```
+
+On macOS the value is the app bundle or its executable, for example
+`/Applications/Creality Print.app` (or
+`/Applications/Creality Print.app/Contents/MacOS/CrealityPrint`).
 
 Restart your AI client after changing its configuration. Running
 `creality-slicer-mcp install` again leaves an entry you edited as it is (the

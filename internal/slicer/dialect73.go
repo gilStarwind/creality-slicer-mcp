@@ -139,5 +139,10 @@ func checkArgs73(args []string) error {
 
 // Classify implements Dialect with the 7.3 exit code table.
 func (*v73) Classify(exitCode int32, stderr string) Outcome {
-	return classify(exitCode, stderr, LookupExitCode73, "7.3")
+	return classify(ExecResult{ExitCode: exitCode}, stderr, LookupExitCode73, "7.3")
+}
+
+// ClassifyExit implements Dialect.
+func (*v73) ClassifyExit(res ExecResult, stderr string) Outcome {
+	return classify(res, stderr, LookupExitCode73, "7.3")
 }

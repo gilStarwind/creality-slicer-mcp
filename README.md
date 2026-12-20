@@ -83,8 +83,10 @@ entries, the guide skill, the cache and the program; your projects are kept.
 
 - Creality Print 7.3 or 7.2 on the computer that runs the server. Nothing else
   is needed from you: the server drives the app's own command line.
-- Windows for slicing. On macOS and Linux the server installs and answers, but
-  reports that it cannot slice.
+- Windows or macOS for slicing. As far as we know the Creality Print build for
+  macOS is Apple silicon only, and macOS support is experimental and untested
+  on Intel. On Linux the server installs and
+  answers, but reports that it cannot slice.
 - An AI client that speaks MCP. The setup wizard finds the common ones.
 - For printing, the creality-k2-mcp server; this one only prepares the G-code.
 

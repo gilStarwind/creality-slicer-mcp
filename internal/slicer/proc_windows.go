@@ -99,6 +99,6 @@ func taskkillTree(pid int) {
 	_ = c.Run()
 }
 
-func exitCodeOf(state *os.ProcessState) int32 {
-	return int32(uint32(state.ExitCode()))
+func exitStatusOf(state *os.ProcessState) (code int32, sig int, signaled bool) {
+	return windowsExitCode(uint32(state.ExitCode())), 0, false
 }

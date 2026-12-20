@@ -71,6 +71,9 @@ type Dialect interface {
 	BuildSliceArgs(SliceRequest) ([]string, error)
 	// Classify turns an exit code and the cleaned stderr into an Outcome.
 	Classify(exitCode int32, stderr string) Outcome
+	// ClassifyExit is Classify for a whole ExecResult: a signal death is a
+	// crash whatever the exit code says.
+	ClassifyExit(res ExecResult, stderr string) Outcome
 }
 
 // NewDialect returns the dialect called name ("v72" or "v73"). lookup validates
@@ -420,13 +423,27 @@ func pathExt(p string) string {
 
 // Classify implements Dialect.
 func (*v72) Classify(exitCode int32, stderr string) Outcome {
-	return classify(exitCode, stderr, LookupExitCode, "7.2")
+	return classify(ExecResult{ExitCode: exitCode}, stderr, LookupExitCode, "7.2")
+}
+
+// ClassifyExit implements Dialect.
+func (*v72) ClassifyExit(res ExecResult, stderr string) Outcome {
+	return classify(res, stderr, LookupExitCode, "7.2")
 }
 
 // classify turns an exit code into an Outcome with the exit code table of one
 // version family.
-func classify(exitCode int32, stderr string, lookup func(int32) (ExitCode, bool), version string) Outcome {
+func classify(res ExecResult, stderr string, lookup func(int32) (ExitCode, bool), version string) Outcome {
 	first := firstLine(stderr)
+	if res.Signaled {
+		name := SignalName(res.Signal)
+		return Outcome{
+			Code: OutcomeCrashed, Name: name,
+			Message: fmt.Sprintf("Creality Print crashed with %s (signal %d)", name, res.Signal),
+			Hint:    "The slicer crashed natively. Try again, or simplify the model or the settings that changed.",
+		}
+	}
+	exitCode := res.ExitCode
 	if exitCode == 0 {
 		return Outcome{Code: OutcomeOK, OK: true, Message: "Creality Print finished"}
 	}

@@ -41,9 +41,11 @@ const OutcomeNoOutput = "NO_OUTPUT"
 // Result is what one slice run produced.
 type Result struct {
 	Ending    Ending
-	ExitCode  int32 // meaningful for EndExited (and crashes)
+	ExitCode  int32 // meaningful for EndExited when not Signaled (0 and unset when Signaled)
+	Signaled  bool  // the process died from a signal (not on Windows); ExitCode is not meaningful
+	Signal    int   // the signal number when Signaled
 	Outcome   Outcome
-	Crashed   bool   // exited with a native crash code
+	Crashed   bool   // exited with a native crash code or a fatal signal
 	CrashName string // EXCEPTION_ACCESS_VIOLATION, ...
 	// Stdout and Stderr are the cleaned tails of the streams (launcher noise
 	// and trace/debug/info log lines removed, error lines kept).
@@ -66,7 +68,7 @@ type Result struct {
 
 // Runner runs slice requests through an Exec.
 type Runner struct {
-	Exe     string  // program to run (CrealityPrint.exe)
+	Exe     string  // program to run (the Creality Print executable)
 	Dialect Dialect // builds argv and classifies exit codes
 	Exec    Exec    // the process launcher (OSExec unless a test injects a fake)
 	// TempDir names the folder where the crash reporter writes .dmp files
@@ -228,6 +230,7 @@ func (r *Runner) Run(ctx context.Context, req SliceRequest, opts ...RunOption) (
 			return Result{}, err
 		}
 		res.Args, res.ExitCode = oneArgs, er.ExitCode
+		res.Signaled, res.Signal = er.Signaled, er.Signal
 		res.Stdout, res.Stderr = cleanOutput(stdout.Bytes()), cleanOutput(stderr.Bytes())
 		switch {
 		case er.Killed && ctx.Err() != nil:
@@ -243,8 +246,12 @@ func (r *Runner) Run(ctx context.Context, req SliceRequest, opts ...RunOption) (
 			}
 		default:
 			res.Ending = EndExited
-			res.Outcome = r.Dialect.Classify(er.ExitCode, res.Stderr)
-			res.CrashName, res.Crashed = CrashName(er.ExitCode)
+			res.Outcome = r.Dialect.ClassifyExit(er, res.Stderr)
+			if er.Signaled {
+				res.CrashName, res.Crashed = SignalName(er.Signal), true
+			} else {
+				res.CrashName, res.Crashed = CrashName(er.ExitCode)
+			}
 		}
 		if res.Ending == EndExited && res.Outcome.OK && !hasPlateOutput(pl, plateFiles(work, pl)) {
 			res.Outcome = noOutputOutcome(pl)

@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -32,8 +33,13 @@ const (
 // ProductName is the DisplayName prefix of the installer's uninstall entry.
 const ProductName = "Creality Print"
 
-// GUIProcessName is the process name of the Creality Print window.
+// GUIProcessName is the Windows process name of the Creality Print window
+// (the per-platform name is Names.GUIProcess).
 const GUIProcessName = "CrealityPrint.exe"
+
+// UnsupportedPlatformReason is the reason reported on platforms Detect does
+// not drive.
+const UnsupportedPlatformReason = "Creality Print is only driven on Windows and macOS; this platform (Linux or other) is not supported"
 
 // Install describes the Creality Print found on this machine.
 type Install struct {
@@ -46,8 +52,13 @@ type Install struct {
 	Version    string // "7.2.2"
 	Build      string // "5483", from the exe FileVersion
 	Dir        string // install directory
-	Exe        string // <Dir>\CrealityPrint.exe
-	DataDir    string // %APPDATA%\Creality\Creality Print\<major>.0, "" when it does not exist
+
+	// ResourcesRel is the resources directory relative to Dir; "" means
+	// "resources". Use ResourcesDir.
+	ResourcesRel string
+
+	Exe     string // the Creality Print executable inside Dir
+	DataDir string // %APPDATA%\Creality\Creality Print\<major>.0, "" when it does not exist
 
 	// ProfileVersionInstall and ProfileVersionData are the "version" of
 	// Creality.json in the install's resources\profiles and in
@@ -113,6 +124,20 @@ type Platform struct {
 	Processes   ProcessLister
 	FS          FileSystem
 	Getenv      func(string) string
+
+	// Names overrides the per-OS names; unset fields use DefaultNames.
+	Names Names
+
+	// Candidates, when set, supplies installs ahead of the registry walk and
+	// the Program Files fallback (used for macOS .app bundles).
+	Candidates func() []Candidate
+
+	// DataDirFor, when set, returns the per-user data directory for a version
+	// instead of %APPDATA%\Creality\Creality Print\<ver>; "" means none.
+	DataDirFor func(major, minor int) string
+
+	// UnsupportedReason overrides the unsupported_platform reason text.
+	UnsupportedReason string
 }
 
 // OSPlatform is the real machine.
@@ -140,7 +165,8 @@ func (osFS) Glob(pattern string) []string {
 
 // Options selects what Detect looks for.
 type Options struct {
-	// Cmd, when not empty, is the absolute path of CrealityPrint.exe and wins
+	// Cmd, when not empty, is the absolute path of the Creality Print
+	// executable (CrealityPrint.exe, or Contents/MacOS/CrealityPrint on macOS) and wins
 	// over the registry walk. The version is then read from the exe file and
 	// the registry entry is matched by directory.
 	Cmd string
@@ -167,7 +193,11 @@ func Detect(ctx context.Context, opts Options) (Install, error) {
 		p.FS = osFS{}
 	}
 	if !p.Supported {
-		return Install{ReasonCode: ReasonUnsupportedPlatform, Reason: "Creality Print is only driven on Windows; this platform is not supported"}, nil
+		reason := p.UnsupportedReason
+		if reason == "" {
+			reason = UnsupportedPlatformReason
+		}
+		return Install{ReasonCode: ReasonUnsupportedPlatform, Reason: reason}, nil
 	}
 	getenv := p.Getenv
 	if getenv == nil {
@@ -185,13 +215,20 @@ func Detect(ctx context.Context, opts Options) (Install, error) {
 		}
 		cands = []candidate{c}
 	} else {
-		cands = registryCandidates(entries, p)
+		if p.Candidates != nil {
+			for _, c := range p.Candidates() {
+				cands = append(cands, candidate{dir: c.Dir, exe: c.Exe, regVer: c.Version, resRel: c.ResourcesRel})
+			}
+		}
+		if len(cands) == 0 {
+			cands = registryCandidates(entries, p)
+		}
 		if len(cands) == 0 {
 			cands = fallbackCandidates(p, getenv)
 		}
 	}
 	if len(cands) == 0 {
-		return Install{ReasonCode: ReasonNotInstalled, Reason: "Creality Print was not found; install it or set CREALITY_SLICER_MCP_CMD to the path of CrealityPrint.exe"}, nil
+		return Install{ReasonCode: ReasonNotInstalled, Reason: notInstalledReason()}, nil
 	}
 	for i := range cands {
 		cands[i].resolveVersion(p)
@@ -213,14 +250,21 @@ func Detect(ctx context.Context, opts Options) (Install, error) {
 		Build:   best.build,
 		Dir:     best.dir,
 		Exe:     best.exe,
+
+		ResourcesRel: best.resRel,
 	}
 	for _, c := range cands[1:] {
 		in.Others = append(in.Others, c.dir)
 	}
 	major, minor := versionParts(in.Version)
-	if major >= 0 && getenv("APPDATA") != "" {
-		dataDir := filepath.Join(getenv("APPDATA"), "Creality", "Creality Print", appDataVersion(major, minor))
-		if p.FS.IsDir(dataDir) {
+	if major >= 0 {
+		dataDir := ""
+		if p.DataDirFor != nil {
+			dataDir = p.DataDirFor(major, minor)
+		} else if getenv("APPDATA") != "" {
+			dataDir = filepath.Join(getenv("APPDATA"), "Creality", "Creality Print", appDataVersion(major, minor))
+		}
+		if dataDir != "" && p.FS.IsDir(dataDir) {
 			in.DataDir = dataDir
 		}
 	}
@@ -233,7 +277,7 @@ func Detect(ctx context.Context, opts Options) (Install, error) {
 		in.Reason = fmt.Sprintf("version %s is not supported yet; supported: 7.2.x and 7.3.x", displayVersion(in.Version))
 	}
 	if p.Processes != nil {
-		if pids, err := p.Processes.PIDsByName(GUIProcessName); err == nil && len(pids) > 0 {
+		if pids, err := p.Processes.PIDsByName(p.names().GUIProcess); err == nil && len(pids) > 0 {
 			sort.Ints(pids)
 			in.GUIRunning, in.GUIPIDs = true, pids
 		}
@@ -251,6 +295,7 @@ func displayVersion(v string) string {
 type candidate struct {
 	dir, exe string
 	regVer   string // DisplayVersion of the matching registry entry
+	resRel   string // resources dir relative to dir, "" = "resources"
 	version  string
 	build    string
 }
@@ -284,7 +329,7 @@ func (c *candidate) resolveVersion(p Platform) {
 	if c.version == "" && p.FS != nil {
 		// A portable or hand-placed install has no registry entry: the version is
 		// in the slicer library next to the build number.
-		c.version = findBuildVersion(p.FS, filepath.Join(c.dir, "CrealityPrint_Slicer.dll"), c.build)
+		c.version = findBuildVersion(p.FS, filepath.Join(c.dir, p.names().EngineLib), c.build)
 	}
 	if c.version == "" {
 		c.version = dirVersionRE.FindString(filepath.Base(c.dir))
@@ -301,6 +346,12 @@ func commandCandidate(cmd string, entries []UninstallEntry, p Platform) (candida
 	}
 	dir := filepath.Dir(cmd)
 	c := candidate{dir: dir, exe: cmd}
+	// An executable inside a macOS .app bundle: the install is the bundle.
+	if i := strings.Index(filepath.ToSlash(cmd), ".app/Contents/MacOS/"); i >= 0 {
+		c.dir = filepath.FromSlash(filepath.ToSlash(cmd)[:i+len(".app")])
+		c.resRel = "Contents/Resources"
+		dir = c.dir
+	}
 	for _, e := range entries {
 		if !hasProductPrefix(e.DisplayName) {
 			continue
@@ -323,7 +374,7 @@ func registryCandidates(entries []UninstallEntry, p Platform) []candidate {
 			continue
 		}
 		for _, dir := range entryDirs(e) {
-			exe := filepath.Join(dir, "CrealityPrint.exe")
+			exe := filepath.Join(dir, p.names().Exe)
 			key := strings.ToLower(filepath.Clean(dir))
 			if seen[key] || !p.FS.IsFile(exe) {
 				continue
@@ -351,7 +402,7 @@ func fallbackCandidates(p Platform, getenv func(string) string) []candidate {
 	seen := map[string]bool{}
 	for _, root := range roots {
 		for _, dir := range p.FS.Glob(filepath.Join(root, "Creality", ProductName+" *")) {
-			exe := filepath.Join(dir, "CrealityPrint.exe")
+			exe := filepath.Join(dir, p.names().Exe)
 			key := strings.ToLower(filepath.Clean(dir))
 			if seen[key] || !p.FS.IsFile(exe) {
 				continue
@@ -467,7 +518,7 @@ func readProfiles(in *Install, fs FileSystem) {
 		}
 		return strings.TrimSpace(v.Version)
 	}
-	installRoot := filepath.Join(in.Dir, "resources", "profiles")
+	installRoot := filepath.Join(in.ResourcesDir(), "profiles")
 	in.ProfileVersionInstall = read(installRoot)
 	dataRoot := ""
 	if in.DataDir != "" {
@@ -586,4 +637,13 @@ func appDataVersion(major, minor int) string {
 		return strconv.Itoa(major) + "." + strconv.Itoa(minor)
 	}
 	return strconv.Itoa(major) + ".0"
+}
+
+// notInstalledReason is the not-installed message, naming the executable in
+// the way of the operating system.
+func notInstalledReason() string {
+	if runtime.GOOS == "windows" {
+		return "Creality Print was not found; install it or set CREALITY_SLICER_MCP_CMD to the path of CrealityPrint.exe"
+	}
+	return "Creality Print was not found; install it or set CREALITY_SLICER_MCP_CMD to the path of the Creality Print executable (the .app or the binary inside it)"
 }

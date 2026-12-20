@@ -79,6 +79,7 @@ func (m *fakeMachine) platform() *Platform {
 		Processes:   fakeProcs{m},
 		FS:          fakeFS{m},
 		Getenv:      func(k string) string { return m.env[k] },
+		Names:       WindowsNames,
 	}
 }
 
@@ -496,5 +497,42 @@ func TestDetectPortableVersionFromLibrary(t *testing.T) {
 	in, _ = Detect(context.Background(), Options{Cmd: exe3, Platform: m3.platform()})
 	if in.Supported || in.Version != "" || in.ReasonCode != ReasonUnsupportedVersion || !strings.Contains(in.Reason, "unknown") {
 		t.Errorf("%+v", in)
+	}
+}
+
+func TestResourcesDirDefaultAndBundle(t *testing.T) {
+	in := Install{Dir: filepath.Join("a", "Creality Print 7.2")}
+	if got, want := in.ResourcesDir(), filepath.Join("a", "Creality Print 7.2", "resources"); got != want {
+		t.Fatalf("ResourcesDir = %q, want %q", got, want)
+	}
+	in.ResourcesRel = filepath.Join("Contents", "Resources")
+	if got, want := in.ResourcesDir(), filepath.Join("a", "Creality Print 7.2", "Contents", "Resources"); got != want {
+		t.Fatalf("bundle ResourcesDir = %q, want %q", got, want)
+	}
+}
+
+func TestPlatformCandidatesAndDataDirFor(t *testing.T) {
+	m := newFakeMachine()
+	app := m.abs("Applications", "Creality Print.app")
+	exe := filepath.Join(app, "Contents", "MacOS", "CrealityPrint")
+	m.addFile(exe, "exe")
+	m.addFile(filepath.Join(app, "Contents", "Resources", "profiles", "Creality.json"), `{"version":"26.08.29.19"}`)
+	data := m.abs("support", "7.3")
+	m.addFile(filepath.Join(data, "system", "x"), "x")
+	p := m.platform()
+	p.Names = Names{GUIProcess: "CrealityPrint", Exe: "CrealityPrint", EngineLib: "lib.dylib"}
+	p.Candidates = func() []Candidate {
+		return []Candidate{{Dir: app, Exe: exe, Version: "7.3.0", ResourcesRel: filepath.Join("Contents", "Resources")}}
+	}
+	p.DataDirFor = func(major, minor int) string { return data }
+	in, err := Detect(context.Background(), Options{Platform: p})
+	if err != nil || !in.Found {
+		t.Fatalf("Detect = %+v, %v", in, err)
+	}
+	if in.Dir != app || in.Exe != exe || in.DataDir != data {
+		t.Fatalf("install = %+v", in)
+	}
+	if in.ProfileVersionInstall != "26.08.29.19" {
+		t.Fatalf("profile version from bundle resources = %q", in.ProfileVersionInstall)
 	}
 }

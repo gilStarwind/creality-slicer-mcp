@@ -144,3 +144,90 @@ func TestSettingsOnlyTextFeedback(t *testing.T) {
 		t.Errorf("a bad value: %v", err)
 	}
 }
+
+func TestResolveCmd(t *testing.T) {
+	root := t.TempDir()
+	bin := filepath.Join(root, "Creality Print.app", macAppExe)
+	if err := os.MkdirAll(filepath.Dir(bin), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bin, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	app := filepath.Join(root, "Creality Print.app")
+	emptyApp := filepath.Join(root, "Empty.app")
+	if err := os.MkdirAll(emptyApp, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("app bundle resolves to the inner binary", func(t *testing.T) {
+		got, err := resolveCmd(app, "darwin")
+		if err != nil || got != bin {
+			t.Fatalf("resolveCmd(app) = %q, %v; want %q", got, err, bin)
+		}
+	})
+	t.Run("app bundle with a trailing slash", func(t *testing.T) {
+		got, err := resolveCmd(app+string(filepath.Separator), "darwin")
+		if err != nil || got != bin {
+			t.Fatalf("resolveCmd(app/) = %q, %v; want %q", got, err, bin)
+		}
+	})
+	t.Run("app bundle is a folder off macOS", func(t *testing.T) {
+		for _, goos := range []string{"windows", "linux"} {
+			if _, err := resolveCmd(app, goos); err == nil || !strings.Contains(err.Error(), "is a folder") {
+				t.Fatalf("%s: err = %v", goos, err)
+			}
+		}
+	})
+	t.Run("app bundle without the binary", func(t *testing.T) {
+		if _, err := resolveCmd(emptyApp, "darwin"); err == nil || !strings.Contains(err.Error(), "without") {
+			t.Fatalf("err = %v", err)
+		}
+	})
+	t.Run("plain folder", func(t *testing.T) {
+		if _, err := resolveCmd(root, "darwin"); err == nil || !strings.Contains(err.Error(), "is a folder") {
+			t.Fatalf("err = %v", err)
+		}
+	})
+	t.Run("any existing file is accepted", func(t *testing.T) {
+		for _, name := range []string{"CrealityPrint", "shim.cmd", "shim.bat"} {
+			f := filepath.Join(root, name)
+			if err := os.WriteFile(f, []byte("x"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			for _, goos := range []string{"windows", "darwin", "linux"} {
+				if got, err := resolveCmd(f, goos); err != nil || got != f {
+					t.Fatalf("%s %s: %q, %v", goos, name, got, err)
+				}
+			}
+		}
+	})
+	t.Run("symlinks resolve", func(t *testing.T) {
+		linkApp := filepath.Join(root, "Link.app")
+		if err := os.Symlink(app, linkApp); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+		want := filepath.Join(linkApp, macAppExe)
+		if got, err := resolveCmd(linkApp, "darwin"); err != nil || got != want {
+			t.Fatalf("symlinked app: %q, %v; want %q", got, err, want)
+		}
+		target := filepath.Join(root, "CrealityPrint")
+		linkFile := filepath.Join(root, "cp-link")
+		if err := os.Symlink(target, linkFile); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+		if got, err := resolveCmd(linkFile, runtime.GOOS); err != nil || got != linkFile {
+			t.Fatalf("symlinked file: %q, %v", got, err)
+		}
+	})
+	t.Run("settings carry the resolved path", func(t *testing.T) {
+		if runtime.GOOS != "darwin" {
+			t.Skip("app bundles resolve on macOS only")
+		}
+		t.Setenv(EnvCmd, app)
+		s, err := SettingsFromEnv()
+		if err != nil || s.Cmd != bin {
+			t.Fatalf("SettingsFromEnv() = %+v, %v; want Cmd %q", s, err, bin)
+		}
+	})
+}

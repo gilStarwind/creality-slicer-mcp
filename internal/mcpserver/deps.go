@@ -173,7 +173,7 @@ func (d Deps) withDefaults(cfg Config) Deps {
 	if d.Profiles == nil {
 		d.Profiles = func(in slicer.Install) (ProfileStore, error) {
 			return profiles.Open(profiles.Roots{
-				InstallProfiles: filepath.Join(in.Dir, "resources", "profiles"),
+				InstallProfiles: filepath.Join(in.ResourcesDir(), "profiles"),
 				DataDir:         in.DataDir,
 				Bundle:          in.ProfileRoot,
 			})
@@ -309,7 +309,7 @@ func (e *env) catalogLocked(in slicer.Install) (*catalog.Catalog, string, error)
 		case !in.Found:
 			e.textsErr = errors.New("Creality Print was not found")
 		default:
-			ts, terr := e.deps.Texts(filepath.Join(in.Dir, "resources", "i18n"))
+			ts, terr := e.deps.Texts(filepath.Join(in.ResourcesDir(), "i18n"))
 			if terr != nil {
 				e.textsErr = terr
 			} else {

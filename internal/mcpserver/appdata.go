@@ -52,7 +52,7 @@ func (s *Server) StatusInfo(ctx context.Context, refresh bool) (StatusInfo, erro
 	info := StatusInfo{Install: install}
 	if install.Found && install.ProfileRoot != "" {
 		info.ProfileSource = "data_dir"
-		if filepath.Clean(install.ProfileRoot) == filepath.Clean(filepath.Join(install.Dir, "resources", "profiles")) {
+		if filepath.Clean(install.ProfileRoot) == filepath.Clean(filepath.Join(install.ResourcesDir(), "profiles")) {
 			info.ProfileSource = "install"
 		}
 	}
