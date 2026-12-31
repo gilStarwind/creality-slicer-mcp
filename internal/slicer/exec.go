@@ -61,6 +61,13 @@ func (OSExec) Run(ctx context.Context, spec ExecSpec) (ExecResult, error) {
 	if err := CheckArgs(spec.Args); err != nil {
 		return ExecResult{}, err
 	}
+	return RunProcess(ctx, spec)
+}
+
+// RunProcess runs another program than the slicer (the STEP converter) the way
+// OSExec runs the slicer: hidden window, whole tree ended with ctx. Under test
+// it starts the test binary only.
+func RunProcess(ctx context.Context, spec ExecSpec) (ExecResult, error) {
 	if err := refuseRealProgramUnderTest(spec.Exe); err != nil {
 		return ExecResult{}, err
 	}

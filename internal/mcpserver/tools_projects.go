@@ -15,6 +15,7 @@ import (
 
 func (s *Server) registerProjectTools() {
 	addTool(s.mcpServer, "create_project", withMinItems(withMinItems(inputSchema[createInput](nil), "filaments", 1), "spools", 1), s.createProject)
+	addTool(s.mcpServer, "create_calibration", withEnum(inputSchema[calibrationInput](nil), "test", projects.CalibrationTests...), s.createCalibration)
 	addTool(s.mcpServer, "open_project", withEnum(inputSchema[openInput](nil), "preview", "none", "small"), s.openProject)
 	addTool(s.mcpServer, "list_projects", withRange(inputSchema[listProjectsInput](nil), 1, 1e6, "page"), s.listProjects)
 	addTool(s.mcpServer, "get_project", inputSchema[getProjectInput](nil), s.getProject)
@@ -113,7 +114,7 @@ func (s *Server) createProject(ctx context.Context, _ *mcp.CallToolRequest, in c
 		body += fmt.Sprintf("\n\nBed type: %s (the bed Creality Print last used for this printer). Pass bed_type to choose another.", info.Plates[0].BedType)
 	}
 	body +=
-		"\n\nNext: add_model with {\"project\": \"" + info.ID + "\", \"path\": \"<absolute path of an .stl, .obj or .3mf>\"}." +
+		"\n\nNext: add_model with {\"project\": \"" + info.ID + "\", \"path\": \"<absolute path of an .stl, .obj, .3mf or .step>\"}." +
 			"\nFor a multi-colour print, each filament's type must match a spool loaded in the CFS: call get_guide with {\"topic\": \"multicolor-cfs\"}."
 	return successResult(front, body), nil, nil
 }

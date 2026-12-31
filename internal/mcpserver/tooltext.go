@@ -89,7 +89,7 @@ var toolAnnotations = map[string]toolAnnotation{
 	"get_slicer_status": annReadOnly, "get_guide": annReadOnly,
 	"search_settings": annReadOnly, "describe_setting": annReadOnly, "browse_settings": annReadOnly,
 	"list_presets": annReadOnly, "get_preset": annReadOnly,
-	"create_project": annAdditive, "open_project": annChanging, "list_projects": annReadOnly, "get_project": annReadOnly, "check_project": annReadOnly, "get_view": annReadOnly,
+	"create_project": annAdditive, "create_calibration": annAdditive, "open_project": annChanging, "list_projects": annReadOnly, "get_project": annReadOnly, "check_project": annReadOnly, "get_view": annReadOnly,
 	"add_model": annAdditive, "update_object": annChanging, "group_objects": annChanging, "remove_object": annChanging, "remove_part": annChanging,
 	"update_settings": annChanging, "set_presets": annChanging, "add_modifier": annAdditive,
 	"set_height_ranges": annChanging, "set_layer_actions": annChanging, "manage_plates": annChanging,
@@ -188,6 +188,22 @@ var toolTexts = map[string]toolText{
 			"bed_type":            "bed surface for plate 1, for example Textured PEI Plate (default: the bed Creality Print last used for this printer, else the printer's default)",
 		},
 	},
+	"create_calibration": {
+		Description: `Make a project that prints a calibration test for one filament: the same shape at several values of one setting, each marked with its number. Tests, in the order to do them: temperature, flow, pressure_advance, max_flow (the flow limit). The result is a normal project for slice_project. The reply lists which height or tile has which value, how to read the print and the update_settings call that takes the result. Temperatures stay within the filament preset's range (20 C around its temperature if the range does not hold it) and the printer's limit. The shapes are generated, so nothing from the app's Calibration menu is needed. See get_guide topic calibration.`,
+		Params: map[string]string{
+			"test":     "temperature (tower, sets nozzle_temperature), flow (tiles, sets filament_flow_ratio), pressure_advance (tower, sets pressure_advance; Klipper printers) or max_flow (tower, sets filament_max_volumetric_speed)",
+			"filament": "filament preset to tune, as list_presets shows it",
+			"start":    "one end of the values to try, in the unit of the setting (default: from the filament preset). Given alone it is the lowest value, for temperature the hottest. Start and end can be in either order",
+			"end":      "the other end (default: from the filament preset)",
+			"step":     "distance between two values (default: from the test); 2 to 25 values in all",
+			"results":  "results of earlier tests, applied to this one first: any of nozzle_temperature, filament_flow_ratio, pressure_advance, filament_max_volumetric_speed, one number each",
+			"name":     "project name (default: the test and the filament)",
+			"printer":  "printer preset name (default: the default printer)",
+			"process":  "process preset name (default: the printer's default process); the test overrides layer height, speed and shells",
+			"colour":   "filament colour as #RRGGBB (default #FFFFFF)",
+			"bed_type": "bed surface, for example Textured PEI Plate (default: the bed Creality Print last used for this printer, else the printer's default)",
+		},
+	},
 	"open_project": {
 		Description: `Import an existing Creality Print or Bambu-family 3MF project into the store as a new project. The source file is copied and never changed. Reports presets, filaments, plates, objects, objects with painted data (kept, but only the app can edit them) and warnings: another printer than the K2 or K2 Plus, a file from a newer app version, presets missing on this machine. A file with no project settings is refused: use create_project and add_model instead. With into set to a project id the file replaces that project instead (for a project saved in the app).`,
 		Params: map[string]string{
@@ -228,9 +244,9 @@ var toolTexts = map[string]toolText{
 		},
 	},
 	"add_model": {
-		Description: `Add a model file to a plate. Without position it is placed automatically in free space, between the outlines of the others when the plate is nearly full; with keep_positions every object stays where the file has it (for a file laid out on the bed, like a FreeCAD export). Scale, rotation, copies and filament apply to every copy. Reports where each copy went, its size and whether it fits, and warns when the size looks like the wrong unit. A model that does not fit fails with the free area. Unit hint: STL files carry no units, and the slicer reads them as millimetres.`,
+		Description: `Add a model file to a plate. Without position it is placed automatically in free space, between the outlines of the others when the plate is nearly full; with keep_positions every object stays where the file has it (for a file laid out on the bed, like a FreeCAD export). Scale, rotation, copies and filament apply to every copy. Reports where each copy went, its size and whether it fits, and warns when the size looks like the wrong unit. A model that does not fit fails with the free area. Unit hint: STL files carry no units, and the slicer reads them as millimetres. A STEP file is converted to a mesh in its own units, one object with a part per solid.`,
 		Params: map[string]string{
-			"path":           "absolute path of a .stl, .obj or .3mf file; a .3mf adds all of its objects unless objects names some",
+			"path":           "absolute path of a .stl, .obj, .3mf, .step or .stp file (STEP needs a Python with cadquery on this computer); a .3mf adds all of its objects unless objects names some",
 			"objects":        "names of the objects to take from a .3mf (default: all of them); an unknown name lists the names in the file",
 			"plate":          "plate to add to, starting at 1 (default 1)",
 			"position":       "[x, y] or [x, y, z] in mm of the model's centre, measured from the corner of its own plate (default: automatic placement)",

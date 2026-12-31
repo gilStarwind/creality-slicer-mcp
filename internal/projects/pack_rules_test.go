@@ -13,6 +13,7 @@ import (
 
 	"github.com/sairaph/creality-slicer-mcp/internal/mesh"
 	"github.com/sairaph/creality-slicer-mcp/internal/slicer"
+	"github.com/sairaph/creality-slicer-mcp/internal/stepconv"
 )
 
 func secondPlate(t *testing.T, e *testEnv, id string) {
@@ -486,6 +487,35 @@ func TestArrangeKeepsAPackedPlate(t *testing.T) {
 	}{{45, 20, true}, {45.2, 20.1, true}, {44.4, 20, false}, {20, 44.9, false}, {245, 20, false}, {95, 95, false}} {
 		if got := pk.keeps([]part{{m: box, l: mesh.Translate(20, 20, 0)}, {m: box, l: mesh.Translate(tc.x, tc.y, 0)}}); got != tc.want {
 			t.Errorf("%g, %g: %v", tc.x, tc.y, got)
+		}
+	}
+}
+
+// Copies of a STEP file keep their parts, in place, when they are packed and turned.
+func TestAddModelPacksSTEPWithItsParts(t *testing.T) {
+	e := newEnv(t)
+	e.st.cfg.ConvertSTEP = stepParts(
+		stepconv.Part{Name: "foot", Mesh: mesh.Box(80, 15, 3).Transformed(mesh.Translate(140, 7.5, 1.5))},
+		stepconv.Part{Name: "leg", Mesh: mesh.Box(15, 45, 3).Transformed(mesh.Translate(107.5, 37.5, 1.5))},
+	)
+	info := e.newProject(t, "STEP")
+	res, err := e.st.AddModel(info.ID, AddModelRequest{Path: fakeStep(t, "ell.step"), Copies: 16})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.Join(res.Warnings, "\n"), "turned about Z") {
+		t.Errorf("%v", res.Warnings)
+	}
+	for _, o := range res.Added {
+		if len(o.Parts) != 2 || o.Parts[0].Name != "foot" || o.Parts[1].Name != "leg" {
+			t.Fatalf("%s: parts %+v", o.Name, o.Parts)
+		}
+	}
+	fs, _ := flatsOn(t, e, info.ID, 1)
+	wantApart(t, fs, 260)
+	for i, f := range fs {
+		if w, d := f.box.x1-f.box.x0, f.box.y1-f.box.y0; math.Abs(w+d-140) > 1e-2 || math.Abs(w-d) < 19 {
+			t.Errorf("object %d is %.2f x %.2f mm", i, w, d)
 		}
 	}
 }

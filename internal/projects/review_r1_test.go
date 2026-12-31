@@ -486,7 +486,7 @@ func TestAddModelMessagesAndScaleAxes(t *testing.T) {
 	info := e.newProject(t, "Msgs")
 	_, err := e.st.AddModel(info.ID, AddModelRequest{Path: filepath.Join(t.TempDir(), "gone.stl")})
 	ae := wantCode(t, err, CodeInvalidInput)
-	if !strings.Contains(ae.Message, "does not exist") || !strings.Contains(ae.Hint, "absolute path to an existing .stl, .obj or .3mf") {
+	if !strings.Contains(ae.Message, "does not exist") || !strings.Contains(ae.Hint, "absolute path to an existing .stl, .obj, .3mf, .step or .stp") {
 		t.Fatalf("%+v", ae)
 	}
 	_, err = e.st.AddModel(info.ID, AddModelRequest{Path: "gone.stl"})

@@ -13,7 +13,7 @@ import (
 var toolNames = []string{
 	"analyze_toolpaths", "open_in_app", "add_model", "update_object", "group_objects", "remove_object", "remove_part",
 	"update_settings", "set_presets", "add_modifier", "set_height_ranges", "set_layer_actions", "manage_plates",
-	"list_presets", "get_preset", "create_project", "open_project", "list_projects", "get_project", "export_project",
+	"list_presets", "get_preset", "create_project", "create_calibration", "open_project", "list_projects", "get_project", "export_project",
 	"delete_project", "duplicate_project", "undo_change", "check_project", "search_settings", "describe_setting", "browse_settings", "slice_project", "compare_slices", "get_slice_status",
 	"get_slice_report", "get_slicer_status", "get_guide", "get_view",
 }

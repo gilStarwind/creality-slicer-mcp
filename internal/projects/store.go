@@ -32,6 +32,7 @@ import (
 	"github.com/sairaph/creality-slicer-mcp/internal/domain"
 	"github.com/sairaph/creality-slicer-mcp/internal/profiles"
 	"github.com/sairaph/creality-slicer-mcp/internal/slicer"
+	"github.com/sairaph/creality-slicer-mcp/internal/stepconv"
 	"github.com/sairaph/creality-slicer-mcp/internal/threemf"
 )
 
@@ -64,6 +65,9 @@ type Config struct {
 	// DefaultPrinter is the printer preset of a project that names none
 	// (default the constant DefaultPrinter).
 	DefaultPrinter string
+	// ConvertSTEP turns a STEP file into meshes (default stepconv.Converter{});
+	// tests replace it.
+	ConvertSTEP func(ctx context.Context, path string) (*stepconv.Result, error)
 	// NoHistory keeps no earlier versions (the short lived copies of a comparison).
 	NoHistory bool
 	// Now is the clock (default time.Now); tests set it.
@@ -92,6 +96,9 @@ func New(cfg Config) (*Store, error) {
 	}
 	if cfg.DefaultPrinter == "" {
 		cfg.DefaultPrinter = DefaultPrinter
+	}
+	if cfg.ConvertSTEP == nil {
+		cfg.ConvertSTEP = stepconv.Converter{}.Convert
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now

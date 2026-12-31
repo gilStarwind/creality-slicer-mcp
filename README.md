@@ -19,6 +19,7 @@ It is a single self-contained binary.
 ## What you can ask
 
 - "Slice C:\Models\bracket.stl for my K2 in PLA, strong enough to hold a shelf."
+- "Put `housing.step` on the plate at its real size." (STEP files need [a Python with cadquery](docs/configuration.md))
 - "What does `sparse_infill_density` do, and what is it set to in my project?"
 - "Make this a two colour print, white and black, and check my CFS spools first."
 - "Open my saved project `lamp.3mf`, use 4 walls, and slice it."
@@ -30,6 +31,7 @@ It is a single self-contained binary.
 - "Would 0.16 mm layers take much longer than 0.20? Compare them."
 - "Why does this take nine hours? What could I change?"
 - "Check my project before we slice it."
+- "Make a temperature tower for my new PETG, then tell me how to read it."
 - "Undo that last change." / "Make a copy of this project so I can experiment."
 - "Slice it, then upload it to the printer and start the print."
 

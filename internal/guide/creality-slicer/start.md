@@ -26,6 +26,8 @@ To look at the result in Creality Print without leaving the flow, call open_in_a
 
 add_model places objects automatically unless you give `position` (x, y in mm from the corner of the object's own plate). Look at the screenshot in the reply (or call get_view: `Top` shows the layout, `Front` and `Right` show heights; `focus` frames one object). Read the reply: it warns about suspicious sizes (a mesh a few millimetres wide is probably in metres or inches) and about objects that do not fit. Use update_object with `lay_flat` true to put the largest flat face down.
 
+A .step or .stp file is converted to a mesh (0.01 mm) at its true size, whatever its unit. It becomes one object; each solid is a part with its name, in its place, so an assembly stays together. Its colours are listed, not applied: give a part its filament with update_settings, scope `part`, target `object/part`, key `extruder`. This needs a Python with cadquery on this computer; without one, ask for an STL or 3MF export.
+
 ## 4. Check presets
 
 get_project shows printer, process and filaments. To change them, call set_presets. Changing a preset keeps this project's own edits unless you pass `keep_changes` false.

@@ -60,6 +60,21 @@ func TestSettingsCheckNamesTheDefaultPrinter(t *testing.T) {
 	}
 }
 
+func TestSettingsCheckStepPython(t *testing.T) {
+	t.Setenv(domain.EnvCmd, "")
+	exe := filepath.Join(t.TempDir(), "python3")
+	if err := os.WriteFile(exe, nil, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for value, status := range map[string]doctor.Status{exe: doctor.OK, exe + "x": doctor.Warn, "python3": doctor.Warn} {
+		t.Setenv(domain.EnvStepPython, value)
+		res := SettingsCheck{}.Run(context.Background())
+		if res.Status != status || !strings.Contains(res.Detail, domain.EnvStepPython) || !strings.Contains(res.Detail, "python3") {
+			t.Errorf("%s: %+v, want %s", value, res, status)
+		}
+	}
+}
+
 func TestDataDirCheckExistingFolder(t *testing.T) {
 	dir := t.TempDir()
 	res := DataDirCheck{Dir: dir}.Run(context.Background())

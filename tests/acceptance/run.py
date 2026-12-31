@@ -57,6 +57,7 @@ NEEDED = {
     "describe_setting": ["key"],
     "search_settings": ["query"],
     "create_project": ["name", "printer", "process", "filaments", "spools", "bed_type"],
+    "create_calibration": ["test", "filament", "start", "end", "step", "results", "name", "printer"],
     "add_model": ["project", "path", "filament", "name", "position", "copies", "scale"],
     "update_settings": ["project", "scope", "values"],
     "set_presets": ["project", "printer", "process", "filaments"],
@@ -68,7 +69,7 @@ NEEDED = {
     "delete_project": ["project", "confirm"],
 }
 # Tools whose absence skips only the scenarios that need them.
-OPTIONAL_TOOLS = {"set_layer_actions", "get_slice_status", "search_settings", "manage_plates"}
+OPTIONAL_TOOLS = {"create_calibration", "set_layer_actions", "get_slice_status", "search_settings", "manage_plates"}
 
 
 # --------------------------------------------------------------------------
@@ -1655,6 +1656,188 @@ def sc_size_huge(ctx):
 
 
 # --------------------------------------------------------------------------
+# [step]  STEP files; needs a Python with cadquery (CREALITY_SLICER_MCP_STEP_PYTHON when HOME is not the usual one)
+# --------------------------------------------------------------------------
+
+STEP_DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
+STEP_FILE = os.path.join(STEP_DATA, "assembly.step")
+# The file: a block 10x20x30 at the origin, a ball of radius 10 at x 40, a pin of radius 5 and height 20 at y 40.
+STEP_SIZE = (55.0, 55.0, 35.0)
+# An Arm (a Bracket 40x10x6 and a Pin of radius 3 and height 20 lying at its end) at the origin and once more at
+# x 100, turned 90 degrees about z; a third Pin at y 60, turned 30 degrees about x. No occurrence has a name.
+STEP_NESTED = os.path.join(STEP_DATA, "nested.step")
+STEP_NESTED_SIZE = (100.0, 62.598, 20.321)  # 60 + 3 cos 30, 20 cos 30 + 3
+
+
+def step_case(ctx, path, scale=1.0, scale_arg=None, want=STEP_SIZE, says=""):
+    pr = ctx.printer("0.4")
+    pid, _, _ = ctx.mk("step", pr, ["PLA", "PLA"])
+    before = open(path, "rb").read()
+    r = ctx.add(pid, path, **({"scale": scale_arg} if scale_arg else {}))
+    if r.is_error and "Open CASCADE, which comes with" in r.text:
+        ctx.skip("no Python with Open CASCADE found; set CREALITY_SLICER_MCP_STEP_PYTHON")
+    if r.is_error:
+        ctx.die("add_model failed: [%s] %s" % (r.code, r.short()))
+    ctx.check(open(path, "rb").read() == before, "the STEP file was changed")
+    ctx.check(r.front.get("converted_from") == "step", "the reply does not say converted_from: step")
+    added = r.front.get("added") or []
+    ctx.check(len(added) == 1, "expected one object, got %d" % len(added))
+    size = [float(v) for v in added[0]["size"]] if added else [0, 0, 0]
+    ctx.check(all(abs(a - b * scale) <= 0.03 * max(1, scale) for a, b in zip(size, want)),
+              "size %s, expected %s times %g" % (size, want, scale))
+    ctx.check(says in r.text, "the reply does not say %r: %s" % (says, r.short(600)))
+    ctx.check(("before scaling" in r.text) == bool(scale_arg), "the deviation is not stated right: %s" % r.short(300))
+    return pid, str(added[0]["id"]) if added else ""
+
+
+@scenario("step", "assembly-slices-with-true-size")
+def sc_step_assembly(ctx):
+    """An assembly of three named solids: one object with three parts, its true size, a part gets a filament, it slices."""
+    pid, obj = step_case(ctx, STEP_FILE)
+    body = ctx.must("get_project", project=pid).text
+    for name in ("block", "ball", "pin"):
+        ctx.check(name in body, "part %s is not listed" % name)
+    ctx.v72_by_layer_skip(2)
+    ctx.must("update_settings", project=pid, scope="part", target=obj + "/ball", values={"extruder": 2})
+    ctx.must("update_settings", project=pid, values={"enable_support": True})
+    sr = ctx.slice_ok(pid)
+    g = sr.gcode()
+    lh = g.hnum("layer_height") or 0.2
+    top = (g.hnum("initial_layer_print_height") or lh) + ((sr.layers or 0) - 1) * lh
+    ctx.check(abs(top - STEP_SIZE[2]) <= lh, "%s layers reach %g mm, expected 35" % (sr.layers, top))
+    ctx.check(g.tools_used() == [0, 1], "tools used %s, expected T0 and T1 (the ball has filament 2)" % g.tools_used())
+
+
+@scenario("step", "inch-file-has-its-true-size")
+def sc_step_inch(ctx):
+    """The same assembly in inches is 25.4 times larger; scaled by 0.1 it fits the bed."""
+    text = open(STEP_FILE, encoding="utf-8").read()
+    mm = "( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.) )"
+    if mm not in text:
+        ctx.die("the test file has no millimetre unit to replace")
+    text = text.replace(mm, "( CONVERSION_BASED_UNIT('INCH',#900001) LENGTH_UNIT() NAMED_UNIT(#900003) )")
+    at = text.rindex("ENDSEC;")
+    text = (text[:at] + "#900001 = LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(25.4),#900002);\n#900002 = " + mm + ";\n"
+            "#900003 = DIMENSIONAL_EXPONENTS(1.,0.,0.,0.,0.,0.,0.);\n" + text[at:])
+    path = os.path.join(ctx.tmp, "inch.stp")
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    step_case(ctx, path, scale=2.54, scale_arg=0.1)
+
+
+def step_edited(ctx, name, edits, extra=""):
+    """A copy of the test assembly with regular expression edits, each of which must match, and more entities."""
+    text = open(STEP_FILE, encoding="utf-8").read()
+    for pattern, new, count in edits:
+        text, n = re.subn(pattern, new, text, count=count)
+        if not n:
+            ctx.die("the test file has nothing that matches %s" % pattern)
+    at = text.rindex("ENDSEC;")
+    text = text[:at] + extra + text[at:]
+    path = os.path.join(ctx.tmp, name)
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    return path
+
+
+@scenario("step", "nested-assembly-names-and-places")
+def sc_step_nested(ctx):
+    """Turned sub-assemblies that use a part several times, occurrences without names: product names, true places."""
+    pid, obj = step_case(ctx, STEP_NESTED, want=STEP_NESTED_SIZE)
+    body = ctx.must("get_project", project=pid).text
+    for name in ("Bracket", "Bracket 2", "Pin", "Pin 2", "Pin 3"):
+        ctx.check("| %s |" % name in body, "part %s is not listed" % name)
+    ctx.check("NAUO" not in body, "a made-up name is listed")
+
+
+@scenario("step", "unnamed-solids-are-addressable")
+def sc_step_unnamed(ctx):
+    """Products named by numbers, occurrences not at all: the parts keep the number as "solid <number>", and a setting
+    reaches the right one, also when the number is the id of another part."""
+    for name, numbers, target, want in (
+            ("same", (7, 7, 7), "solid 7 2", ["solid 7", "solid 7 2", "solid 7 3"]),
+            ("ids", (3, 1, 2), "solid 1", ["solid 3", "solid 1", "solid 2"]),
+            ("partno", (1002345, 1002346, 1002347), "solid 1002346", ["solid 1002345", "solid 1002346", "solid 1002347"])):
+        edits = [(r"PRODUCT\('%s','%s'" % (old, old), "PRODUCT('%d','%d'" % (new, new), 1)
+                 for old, new in zip(("asm", "block", "ball", "pin"), (9,) + numbers)]
+        edits.append((r"(NEXT_ASSEMBLY_USAGE_OCCURRENCE\('\d+',)'\w+'", r"\1''", 0))
+        pid, obj = step_case(ctx, step_edited(ctx, name + ".step", edits))
+        ctx.must("update_settings", project=pid, scope="part", target=obj + "/" + target, values={"extruder": 2})
+        rows = [l.split(" | ") for l in ctx.must("get_project", project=pid).text.splitlines() if "| solid " in l]
+        # The ball is the second part, and the one that was changed.
+        ctx.check([(r[3], r[-1].strip()) for r in rows] == list(zip(want, ("-", "2", "-"))), "%s: part rows %s" % (name, rows))
+
+
+# The block becomes two instances of itself: one in its place, one placed by #900012.
+STEP_MAPPED = (r"#40 = ADVANCED_BREP_SHAPE_REPRESENTATION\('',\(#11,#41\),#371\)",
+               "#40 = SHAPE_REPRESENTATION('',(#11,#900002,#900003),#371)", 1)
+STEP_OPERATOR = """#900000 = SHAPE_REPRESENTATION('',(#11,#41),#371);
+#900001 = REPRESENTATION_MAP(#11,#900000);
+#900002 = MAPPED_ITEM('',#900001,#11);
+#900003 = MAPPED_ITEM('',#900001,#900012);
+#900010 = CARTESIAN_POINT('',(-60.,0.,0.));
+#900012 = CARTESIAN_TRANSFORMATION_OPERATOR_3D('','',$,#900020,#900021,#900010,%s,$);
+#900020 = DIRECTION('',(0.,2.,0.));
+#900021 = DIRECTION('',(%s,0.,0.));
+"""
+
+
+@scenario("step", "scaled-or-mirrored-instance-refused")
+def sc_step_operator(ctx):
+    """An instance that is moved and turned is imported in its place; one that is scaled, mirrored or
+    written as a complex entity, which Open CASCADE cannot read, is a clear error."""
+    # The block is 10x20 in x and y: turned about z and moved to x -60 it starts at x -70.
+    step_case(ctx, step_edited(ctx, "turned.step", [STEP_MAPPED], STEP_OPERATOR % ("$", "-1.")), want=(120.0, 55.0, 35.0))
+    pid, _, _ = ctx.mk("operator", ctx.printer("0.4"), ["PLA"])
+    turned = STEP_OPERATOR % ("$", "-1.")
+    unread = turned.replace("CARTESIAN_TRANSFORMATION_OPERATOR_3D('','',$,#900020,#900021,#900010,$,$)",
+                            "( CARTESIAN_TRANSFORMATION_OPERATOR(#900020,#900021,#900010,$) CARTESIAN_TRANSFORMATION_OPERATOR_3D($) "
+                            "FUNCTIONALLY_DEFINED_TRANSFORMATION('',$) GEOMETRIC_REPRESENTATION_ITEM() REPRESENTATION_ITEM('') )")
+    ctx.check(unread != turned, "the complex entity was not written")
+    for name, extra in (("scaled", STEP_OPERATOR % ("2.", "-1.")), ("mirrored", STEP_OPERATOR % ("1.", "1.")), ("complex", unread)):
+        r = ctx.add(pid, step_edited(ctx, name + ".step", [STEP_MAPPED], extra))
+        ctx.check(r.is_error and r.code == "invalid_input" and "scaled, mirrored" in r.text and "real size" in r.text,
+                  "%s: expected invalid_input, got %s %s" % (name, r.code, r.short()))
+        ctx.note(r.short(200))
+
+
+@scenario("step", "complete-parts-are-imported")
+def sc_step_harmless(ctx):
+    """A body that no part uses and dead references in colours and categories do not stop the import; the reply says so."""
+    step_case(ctx, step_edited(ctx, "orphan.step", [(r"DATA;", "DATA;", 1)], "#900010 = MANIFOLD_SOLID_BREP('',#42);\n"),
+              says="1 solid body(s) of the STEP file belong to no part")
+    for name, pattern in (("style", r"(STYLED_ITEM\('color',\()#\d+"), ("category", r"(PRODUCT_RELATED_PRODUCT_CATEGORY\('part',\$,\()#\d+")):
+        step_case(ctx, step_edited(ctx, name + ".step", [(pattern, r"\1#999999", 1)]), says="1 reference(s) in the colours or categories")
+
+
+@scenario("step", "missing-solid-refused")
+def sc_step_missing(ctx):
+    """A body whose surfaces are missing is an error, not an import without it: a dead reference, an empty shell."""
+    pid, _, _ = ctx.mk("missing", ctx.printer("0.4"), ["PLA"])
+    for name, edit in (("reference.step", (r"(MANIFOLD_SOLID_BREP\('',)#\d+", r"\1#999999", 1)),
+                       ("shell.step", (r"(CLOSED_SHELL\('',\()[^)]*", r"\1", 1))):
+        r = ctx.add(pid, step_edited(ctx, name, [edit]))
+        if r.is_error and "Open CASCADE, which comes with" in r.text:
+            ctx.skip("no Python with Open CASCADE found; set CREALITY_SLICER_MCP_STEP_PYTHON")
+        ctx.check(r.is_error and r.code == "invalid_input" and "damaged or incomplete" in r.text,
+                  "%s: expected invalid_input, got %s %s" % (name, r.code, r.short()))
+        ctx.note(r.short(200))
+
+
+@scenario("step", "damaged-file-refused")
+def sc_step_damaged(ctx):
+    """A STEP file cut in half is a clear error and adds nothing."""
+    path = os.path.join(ctx.tmp, "cut.step")
+    text = open(STEP_FILE, encoding="utf-8").read()
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(text[:len(text) // 2])
+    pid, _, _ = ctx.mk("cut", ctx.printer("0.4"), ["PLA"])
+    r = ctx.add(pid, path)
+    ctx.check(r.is_error and r.code == "invalid_input", "expected invalid_input, got %s %s" % (r.code, r.short()))
+    ctx.note(r.short(200))
+
+
+# --------------------------------------------------------------------------
 # [fans]  observation only
 # --------------------------------------------------------------------------
 
@@ -1680,6 +1863,170 @@ def sc_fans(ctx):
             r = ctx.call("search_settings", query=q, level="all")
             lines = [ln.strip() for ln in r.body.split("\n") if "|" in ln][:8] if r.ok else []
             ctx.note("search_settings '%s': %s" % (q, " || ".join(lines) if lines else ("refused " + r.code if r.is_error else "no rows")))
+
+
+# --------------------------------------------------------------------------
+# [calibration]
+# --------------------------------------------------------------------------
+
+
+def wall_moves(path, purges=None):
+    """Extruding moves of a G-code file as dicts: z (layer top), kind (;TYPE:), obj, len, vol (mm3), speed (mm/s),
+    temp and pa: the values the last M104/M109 and SET_PRESSURE_ADVANCE set before the move.
+    purges, a list, takes the mm3/s of every purge in place before the print."""
+    x = y = f = z = 0.0
+    kind = obj = temp = pa = None
+    rel = False
+    area = 3.14159265 * 1.75 ** 2 / 4
+    out = []
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        for ln in fh:
+            ln = ln.strip()
+            if ln.startswith(";TYPE:"):
+                kind = ln[6:]
+            elif ln.startswith(";Z:"):
+                z = float(ln[3:])
+            elif ln.startswith("EXCLUDE_OBJECT_START"):
+                obj = ln.split("NAME=")[-1]
+            elif ln.startswith("SET_PRESSURE_ADVANCE"):
+                pa = float(re.search(r"ADVANCE=([\d.]+)", ln).group(1))
+            elif re.match(r"M10[49] ", ln):
+                temp = first_num(ln.split("S", 1)[-1])
+            elif ln in ("G90", "G91"):
+                rel = ln == "G91"
+            elif re.match(r"G[0-3] ", ln):
+                a = {w[0]: float(w[1:]) for w in ln.split(";")[0].split()[1:] if re.match(r"^[A-Z]-?[\d.]+$", w)}
+                nx = a.get("X", 0 if rel else x) + (x if rel else 0)
+                ny = a.get("Y", 0 if rel else y) + (y if rel else 0)
+                f = a.get("F", f)
+                d = ((nx - x) ** 2 + (ny - y) ** 2) ** 0.5
+                if ln[1] == "1" and a.get("E", 0) > 0 and d > 0:
+                    out.append({"z": z, "kind": kind, "obj": obj, "len": d, "vol": a["E"] * area, "speed": f / 60.0,
+                                "temp": temp, "pa": pa})
+                elif purges is not None and z == 0 and a.get("E", 0) > 2 and d == 0:
+                    purges.append(area * f / 60.0)  # extruding in place: the speed is that of the filament
+                x, y = nx, ny
+    return out
+
+
+def calibration(ctx, test, **kw):
+    """Make the test for Hyper PLA (or the first PLA preset), slice it and return its bands and moves."""
+    ctx.require_tool("create_calibration")
+    pr = ctx.printer("0.4")
+    r = ctx.call("create_calibration", test=test, filament=ctx.fil(pr, "PLA")["name"], printer=pr, name=ctx.pname(test), **kw)
+    pid = r.front.get("project")
+    if r.is_error or not pid:
+        raise ScenarioFail("create_calibration failed: [%s] %s" % (r.code, r.short(300)))
+    ctx.projects.append(pid)
+    ctx.run.created.append(pid)
+    ctx.run.created_ever.add(pid)
+    ready = ctx.must("check_project", project=pid)
+    ctx.check(ready.front.get("ready") is True, "check_project: not ready: %s" % ready.short(200))
+    sr = ctx.slice_ok(pid)
+    g = sr.gcode()
+    purges = []
+    moves = wall_moves(g.path, purges)
+    r.front["purges"] = purges
+    r.front["config"] = {k: num_of(v) for k, v in re.findall(r"^; (\w+) = (.*)$", open(g.path, encoding="utf-8", errors="replace").read(), re.M)}
+    return r.front["values"], moves, r.front
+
+
+def num_of(v):
+    try:
+        return float(v.split(",")[0].strip().rstrip("%"))
+    except ValueError:
+        return v
+
+
+def line_area(width, layer):
+    """Cross section of a line as the slicer counts it, mm2."""
+    return layer * (width - layer * (1 - 3.14159265 / 4))
+
+
+def in_band(m, b):
+    return b["from_z"] + 1e-6 < m["z"] <= b["to_z"] + 1e-6
+
+
+def check_state(ctx, bands, moves, key):
+    """Every object line of a band is printed with the value of that band."""
+    for b in bands:
+        got = sorted(set(m[key] for m in moves if m["obj"] and m["kind"] and m["kind"] != "Custom" and in_band(m, b)), key=str)
+        ctx.check(got == [b["value"]], "%s at %s to %s mm is %s, expected %s" % (key, b["from_z"], b["to_z"], got, b["value"]))
+    ctx.note("%s: %d bands, %s to %s" % (key, len(bands), bands[0]["value"], bands[-1]["value"]))
+
+
+@scenario("calibration", "temperature")
+def sc_cal_temperature(ctx):
+    """Every line of each block is printed after the M104 of that block."""
+    bands, moves, _ = calibration(ctx, "temperature")
+    check_state(ctx, bands, moves, "temp")
+
+
+@scenario("calibration", "pressure-advance")
+def sc_cal_pa(ctx):
+    """Every line of each band is printed after the SET_PRESSURE_ADVANCE of that band."""
+    bands, moves, _ = calibration(ctx, "pressure_advance")
+    check_state(ctx, bands, moves, "pa")
+
+
+@scenario("calibration", "flow")
+def sc_cal_flow(ctx):
+    """The top surface of each tile extrudes its flow ratio times the cross section of the line."""
+    bands, moves, front = calibration(ctx, "flow")
+    per = {}
+    for b in bands:
+        label = b["object"].replace(" ", "_") + "_id_"
+        ms = [m for m in moves if m["kind"] == "Top surface" and (m["obj"] or "").startswith(label)]
+        ctx.check(bool(ms), "no top surface for %s" % b["object"])
+        if ms:
+            per[b["value"]] = sum(m["vol"] for m in ms) / sum(m["len"] for m in ms) / b["value"]
+    if per:
+        spread = max(per.values()) / min(per.values()) - 1
+        want = line_area(front["config"]["top_surface_line_width"], front["config"]["layer_height"])
+        mean = sum(per.values()) / len(per)
+        ctx.check(abs(mean / want - 1) < 0.02, "a flow ratio of 1 extrudes %.4f mm3 per mm, expected %.4f" % (mean, want))
+        ctx.check(spread < 0.005, "extrusion per mm does not follow the flow ratio (spread %.2f%%)" % (100 * spread))
+        ctx.note("%d tiles, mm3 per mm at ratio 1: %.4f, spread %.3f%%" % (len(per), sum(per.values()) / len(per), 100 * spread))
+
+
+@scenario("calibration", "max-flow")
+def sc_cal_max_flow(ctx):
+    """The long walls of each band extrude the stated mm3/s; the purge and the prime line stay slow."""
+    bands, moves, front = calibration(ctx, "max_flow")
+    for i, b in enumerate(bands):
+        ms = [m for m in moves if m["kind"] == "Outer wall" and m["len"] > 50 and in_band(m, b)]
+        if i == 0:
+            ms = [m for m in ms if m["z"] > 0.35]  # the first layer has its own speed
+        got = sorted(set(round(m["vol"] / m["len"] * m["speed"], 1) for m in ms))
+        ctx.check(bool(got) and all(abs(v - b["value"]) <= 0.15 for v in got),
+                  "flow at %s to %s mm is %s mm3/s, expected %s" % (b["from_z"], b["to_z"], got, b["value"]))
+    most = min(bands[0]["value"], front["preset_value"])
+    first = [m["vol"] / m["len"] * m["speed"] for m in moves if m["obj"] and m["kind"] != "Custom" and 0 < m["z"] <= front["config"]["layer_height"] + 0.01 and m["len"] > 1]
+    ctx.check(bool(first) and max(first) <= most * 1.02 + 0.05, "the first layer extrudes %.2f mm3/s, above %s" % (max(first or [0]), most))
+    purges = front["purges"]
+    ctx.check(bool(purges) and max(purges) <= front["preset_value"] * 1.01 + 0.05, "the purge runs at %s mm3/s, the preset has %s" % (purges, front["preset_value"]))
+    pre = [m["vol"] / m["len"] * m["speed"] for m in moves if m["z"] == 0]
+    ctx.check(bool(pre), "no prime line found before the first layer")
+    if pre:
+        ctx.check(max(pre) <= front["preset_value"] + 0.1, "the prime line runs at %.1f mm3/s, above the preset's %s" % (max(pre), front["preset_value"]))
+        ctx.note("prime line up to %.1f mm3/s, purge up to %.1f, first layer up to %.1f" % (max(pre), max(purges or [0]), max(first or [0])))
+    ctx.note("%d bands, %s to %s mm3/s" % (len(bands), bands[0]["value"], bands[-1]["value"]))
+
+
+@scenario("calibration", "results")
+def sc_cal_results(ctx):
+    """Results of earlier tests hold for the whole print of the next one."""
+    found = {"nozzle_temperature": 215, "filament_flow_ratio": 0.90, "filament_max_volumetric_speed": 14}
+    bands, moves, front = calibration(ctx, "pressure_advance", results=found, start=0.02, end=0.06, step=0.01)
+    check_state(ctx, bands, moves, "pa")
+    temps = sorted(set(m["temp"] for m in moves if m["obj"] and m["kind"] != "Custom"))
+    ctx.check(temps == [215], "the print runs at %s C, expected 215" % temps)
+    c = front["config"]
+    ctx.check(c["filament_max_volumetric_speed"] == 14, "the flow limit is %s, expected 14" % c["filament_max_volumetric_speed"])
+    walls = [m for m in moves if m["obj"] and m["kind"] == "Outer wall" and m["len"] > 50 and m["z"] > c["layer_height"] + 0.01]
+    want = 0.90 * line_area(c["outer_wall_line_width"], c["layer_height"])
+    got = sum(m["vol"] for m in walls) / max(sum(m["len"] for m in walls), 1e-9)
+    ctx.check(abs(got / want - 1) < 0.02, "the walls extrude %.4f mm3 per mm, expected %.4f" % (got, want))
 
 
 # --------------------------------------------------------------------------

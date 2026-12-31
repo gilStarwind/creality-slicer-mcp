@@ -2,7 +2,7 @@
 
 [Back to README](../README.md) · [Installation](installation.md) · [Configuration](configuration.md)
 
-Creality Slicer MCP exposes 34 tools, grouped below by task: the first seven read the settings catalog, the guide and the installed Creality Print's presets and change nothing; the project tools change only this server's own projects store; the slicing tools run the installed Creality Print. Nothing here talks to a printer. Every tool carries a title and behaviour hints (read-only, changing, destructive) that clients use for approval prompts, and the server sends short instructions that name the rules shared by all tools: paths, the store, the printer handoff and never guessing a setting key. The `creality-slicer` guide skill (see [installation](installation.md#what-is-written-where)) holds the same pages `get_guide` serves.
+Creality Slicer MCP exposes 35 tools, grouped below by task: the first seven read the settings catalog, the guide and the installed Creality Print's presets and change nothing; the project tools change only this server's own projects store; the slicing tools run the installed Creality Print. Nothing here talks to a printer. Every tool carries a title and behaviour hints (read-only, changing, destructive) that clients use for approval prompts, and the server sends short instructions that name the rules shared by all tools: paths, the store, the printer handoff and never guessing a setting key. The `creality-slicer` guide skill (see [installation](installation.md#what-is-written-where)) holds the same pages `get_guide` serves.
 
 Conventions shared by the tools:
 
@@ -117,6 +117,25 @@ Create a project with a printer, a process and at least one filament.
 
 The front matter has the project fields, `printer`, `process`, `filaments` (`index`, `preset`, `type`, `colour`) and `plates` (the number of plates; `get_project` returns each plate with its `first_layer_bed_c`: the first-layer bed temperature of every filament on that plate's bed type, one entry per filament; 0 means the filament does not support that plate type). The body lists the parts that have a filament of their own (`filament` column) and every height range with its filament, and has a bed block: the bed type of each plate and, per filament, the first-layer bed temperature; `bed_type` sets the bed type of the first plate. An unknown or incompatible preset is an `invalid_input` error with the compatible names. The body says what to do next (`add_model`) and reminds you to match filament types to the loaded spools.
 
+### `create_calibration`
+
+Make a project that prints a calibration test for one filament: the same shape at several values of one setting, each marked with a raised number. It is a normal project for `slice_project`. The shapes are generated and the values are carried by ordinary project content, so the app's Calibration menu is not involved.
+
+- `test` (string, required), in the order to do them:
+  - `temperature`: a tower with the hottest block at the bottom (`M104` at the first layer of each block). Default: 40 C in steps of 5, ending 20 C above the preset's temperature or at the top of the allowed range. Values stay within the filament preset's `nozzle_temperature_range_low` and `nozzle_temperature_range_high`, no more than 40 C below its temperature, and within the printer's limit (K2 Plus 350 C, K2 and K2 Pro 300 C; for another printer a note says the limit is not known). A preset whose range does not hold its own temperature gets 20 C around it, with a note. Less than 10 C of room is refused.
+  - `flow`: one tile per flow ratio (`print_flow_ratio` per object, so that a tile prints exactly its number). Default: the preset's ratio plus and minus 0.08 in steps of 0.02. A value above twice the starting ratio is refused.
+  - `pressure_advance`: a hollow tower with `SET_PRESSURE_ADVANCE` at the first layer of each band. Default: 0 to 0.08, or to twice the preset's value if that is more. Klipper printers only, others are refused.
+  - `max_flow`: a single wall whose speed rises by height range. Default: half to one and a half times the preset's `filament_max_volumetric_speed`. Walls go up to 300 mm/s. The default ends lower when that speed needs it. The first layer stays at or below the lowest value and the limit the test starts from (the one in `results`, else the preset's), and the purge at the start of the print keeps that limit.
+- `filament` (string, required): the filament preset to tune.
+- `start`, `end`, `step` (numbers, optional): the values to try, in the unit of the setting; 2 to 25 values, counted from the lowest, for `temperature` from the hottest (from `end` when only that is given); a note says so when the steps do not reach the other end. Start and end can be in either order. `start` alone is the lowest value, for `temperature` the hottest.
+- `results` (object, optional): results of earlier tests, applied to this test before its values are worked out. Any of `nozzle_temperature` (also sets the first layer; within the same limits as the temperature test), `filament_flow_ratio`, `pressure_advance` (also switches it on) and `filament_max_volumetric_speed`, one number each. Other keys are refused.
+- `name`, `printer`, `process`, `bed_type` (strings, optional): as in `create_project`; the name defaults to the test and the filament. The test sets its own layer height, speeds and shells. `colour` (string, optional, default `#FFFFFF`).
+- `include_screenshot` (boolean, optional).
+
+The front matter has the project fields, `test`, `setting` (the key that takes the result), `preset_value`, `results` (when given), `printer`, `filaments` and `values` (`value`, `from_z`, `to_z` in mm, and `object` for the flow tiles). The body lists the same, says how to read the print and gives the `update_settings` call for the result. A refused request leaves no project behind.
+
+What was checked: the G-code of Creality Print 8.0 on macOS, mainly for the K2 Plus with a 0.4 nozzle, has each value at its height or tile. Versions 7.2 and 7.3 and Windows use the same project content and should work, but were not sliced. Retraction and VFA tests are not offered; use the app's Calibration menu for them.
+
 ### `open_project`
 
 Import a Creality Print or Bambu-family 3MF as a new project. The file is copied.
@@ -142,7 +161,7 @@ Show one project as text: no pictures (for those see `get_view`).
 
 - `project` (string, required).
 
-The front matter has the project fields, `printer`, `process`, `filaments`, `plates` (`index`, `name`, `objects`, `bed_type`, `first_layer_bed_c` (the first-layer bed temperature of every filament on the plate's bed type, one entry per filament; 0 means the filament does not support that plate type), `print_sequence`, `locked`), `overrides` (settings changed from the presets) and `last_slice`. The body lists filaments, plates, objects (name, id, plate, size in mm, position, rotation, filament, override count, parts, and the exclusion label once the project was sliced), the parts of each object (modifier, negative part, support enforcer or blocker) with kind, name, size and centre on the plate, the changed settings and warnings (see `check_project` for the list), among them `sequence_clearance` (a plate printed by object whose objects are too close or too tall for the extruder clearance, with the distance needed), `v72_by_layer_crash` (Creality Print 7.2 with two or more filaments on a plate printed by layer) and `range_no_layer_height` (a height range without `layer_height`). It ends with a `Next:` line that suggests `get_view`.
+The front matter has the project fields, `printer`, `process`, `filaments`, `plates` (`index`, `name`, `objects`, `bed_type`, `first_layer_bed_c` (the first-layer bed temperature of every filament on the plate's bed type, one entry per filament; 0 means the filament does not support that plate type), `print_sequence`, `locked`), `overrides` (settings changed from the presets) and `last_slice`. The body lists filaments, plates, objects (name, id, plate, size in mm, position, rotation, filament, override count, parts, and the exclusion label once the project was sliced), the parts of each object (modifier, negative part, support enforcer or blocker) with kind, name, size and centre on the plate, the parts of an object that has several (the first 40), the changed settings and warnings (see `check_project` for the list), among them `sequence_clearance` (a plate printed by object whose objects are too close or too tall for the extruder clearance, with the distance needed), `v72_by_layer_crash` (Creality Print 7.2 with two or more filaments on a plate printed by layer) and `range_no_layer_height` (a height range without `layer_height`). It ends with a `Next:` line that suggests `get_view`.
 
 ### `get_view`
 
@@ -161,7 +180,7 @@ The picture shows the bed (260 mm square on the K2, 350 mm on the K2 Plus, print
 
 ### `add_model`
 
-Add a model (`.stl`, `.obj` or `.3mf`) to a plate.
+Add a model (`.stl`, `.obj`, `.3mf`, `.step` or `.stp`) to a plate.
 
 - `project`, `path` (string, required).
 - `plate` (integer, optional, default 1), `position` (`[x, y]` or `[x, y, z]` mm from the corner of the object's own plate, optional: automatic placement without it), `rotation` (`[x, y, z]` degrees), `scale` (a number or `[x, y, z]`, above 0), `filament` (slot, default 1), `name`, `copies` (integer, default 1), `objects` (list of names: for a `.3mf`, take only these objects; default all).
@@ -173,6 +192,8 @@ Add a model (`.stl`, `.obj` or `.3mf`) to a plate.
 The first object on an empty plate goes to the middle of the bed; on a plate printed by object the objects are spaced by the clearance the printer needs.
 
 The front matter has `added` (id, name, plate, size, position, rotation, filament). The body says where each copy went and warns when the size looks like the wrong unit. A model that does not fit is a `conflict` error with the free area and what to try. A `.3mf` adds all its objects, or only the ones named in `objects` (an unknown name is an `invalid_input` error that lists the names in the file).
+
+A STEP file (`.step`, `.stp`) is converted to a mesh first; the reply says so (`converted_from: step`) and the file is only read. It becomes one object named after the file: every solid is a part of it, in its place and with its name from the file (a repeated name gets a number, a missing one is `solid <n>`, a name that is only a number gets `solid ` in front), so an assembly stays together. The size is true in mm whatever unit the file uses. The mesh is at most 0.01 mm from the surface (before `scale`) and turns at most 0.1 radian between triangles; for a model over 1000 mm the 0.01 mm grows with the size. Colours are listed in the reply, not applied. Loose surfaces and bodies that belong to no part are left out with a warning; missing colour or category data, gaps in the mesh or a volume more than 2% off are warnings too. A damaged file, one with missing geometry, structure or bodies, one with scaled or mirrored instances, one with no solids, over 200 MB, 500 solids or 3 million triangles, or a conversion over 3 minutes is an `invalid_input` error and adds nothing. The conversion uses Open CASCADE from a Python with the `cadquery` or `build123d` package, see `CREALITY_SLICER_MCP_STEP_PYTHON` in [configuration](configuration.md); Creality Print's command line cannot read STEP.
 
 ### `update_object`
 

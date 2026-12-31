@@ -15,6 +15,7 @@ import (
 	"github.com/sairaph/creality-slicer-mcp/internal/profiles"
 	"github.com/sairaph/creality-slicer-mcp/internal/projects"
 	"github.com/sairaph/creality-slicer-mcp/internal/slicer"
+	"github.com/sairaph/creality-slicer-mcp/internal/stepconv"
 )
 
 // catalogVersion is the embedded settings catalog the tools describe.
@@ -82,6 +83,7 @@ type Deps struct {
 // operation: the tools add no logic of their own to them.
 type ProjectStore interface {
 	CreateProject(req projects.CreateRequest) (*projects.Info, error)
+	CreateCalibration(req projects.CalibrationRequest) (*projects.Calibration, error)
 	OpenProject(req projects.OpenRequest) (*projects.OpenResult, error)
 	List() ([]projects.ListItem, error)
 	GetProject(ref string) (*projects.Info, error)
@@ -126,8 +128,9 @@ type ProjectBackend struct {
 }
 
 // realProjects builds the production projects layer; printer is the printer
-// preset of a project that names none.
-func realProjects(in slicer.Install, ps ProfileStore, cat *catalog.Catalog, printer string) (ProjectBackend, error) {
+// preset of a project that names none, stepPython the Python that reads STEP
+// files (empty: look for one).
+func realProjects(in slicer.Install, ps ProfileStore, cat *catalog.Catalog, printer, stepPython string) (ProjectBackend, error) {
 	real, ok := ps.(*profiles.Store)
 	if !ok {
 		return ProjectBackend{}, fmt.Errorf("the projects layer needs the installed preset bundle")
@@ -136,7 +139,7 @@ func realProjects(in slicer.Install, ps ProfileStore, cat *catalog.Catalog, prin
 	if err != nil {
 		return ProjectBackend{}, err
 	}
-	cfg := projects.Config{Root: root, Install: in, Profiles: real, Catalog: cat, DefaultPrinter: printer}
+	cfg := projects.Config{Root: root, Install: in, Profiles: real, Catalog: cat, DefaultPrinter: printer, ConvertSTEP: stepconv.Converter{Python: stepPython}.Convert}
 	var jobs *slicer.Jobs
 	if in.Supported {
 		runner, err := slicer.NewRunner(in, cat.CLIFlag)
@@ -190,7 +193,7 @@ func (d Deps) withDefaults(cfg Config) Deps {
 	}
 	if d.NewProjects == nil {
 		d.NewProjects = func(in slicer.Install, ps ProfileStore, cat *catalog.Catalog) (ProjectBackend, error) {
-			return realProjects(in, ps, cat, cfg.Settings.DefaultPrinter())
+			return realProjects(in, ps, cat, cfg.Settings.DefaultPrinter(), cfg.Settings.StepPython)
 		}
 	}
 	if d.Launcher == nil {
