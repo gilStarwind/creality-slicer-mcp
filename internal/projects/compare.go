@@ -294,7 +294,7 @@ func (s *Store) prepareCompare(id string, plate int, variants []CompareVariant) 
 		return run, errf(CodeInternal, "check that the projects folder is writable", "could not create %s: %v", run.dir, err)
 	}
 	cfg := s.cfg
-	cfg.Root, cfg.Jobs = run.dir, nil
+	cfg.Root, cfg.Jobs, cfg.NoHistory = run.dir, nil, true
 	if run.sub, err = New(cfg); err != nil {
 		return run, errf(CodeInternal, "", "%v", err)
 	}

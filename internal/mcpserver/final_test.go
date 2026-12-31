@@ -107,6 +107,8 @@ func TestChangingRepliesEndWithANextLine(t *testing.T) {
 		"set_height_ranges": {"project": id, "object": "part_1", "ranges": []map[string]any{{"from_z": 1, "to_z": 3, "values": map[string]any{"wall_loops": 5}}}},
 		"set_layer_actions": {"project": id, "actions": []map[string]any{{"z": 10, "type": "pause"}}},
 		"export_project":    {"project": id, "path": filepath.Join(t.TempDir(), "n.3mf")},
+		"duplicate_project": {"project": id},
+		"undo_change":       {"project": id, "list": true},
 	} {
 		if got := pf.ok(t, name, args); !strings.Contains(bodyOf(got), "Next:") {
 			t.Errorf("%s has no Next line:\n%s", name, got)

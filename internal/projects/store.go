@@ -64,6 +64,8 @@ type Config struct {
 	// DefaultPrinter is the printer preset of a project that names none
 	// (default the constant DefaultPrinter).
 	DefaultPrinter string
+	// NoHistory keeps no earlier versions (the short lived copies of a comparison).
+	NoHistory bool
 	// Now is the clock (default time.Now); tests set it.
 	Now func() time.Time
 }
@@ -129,10 +131,14 @@ func (s *Store) version() string {
 
 // meta is job.json: metadata only, the project is project.3mf.
 type meta struct {
-	Name       string     `json:"name"`
-	Created    time.Time  `json:"created"`
-	Updated    time.Time  `json:"updated"`
-	Revision   int        `json:"revision"`
+	Name     string    `json:"name"`
+	Created  time.Time `json:"created"`
+	Updated  time.Time `json:"updated"`
+	Revision int       `json:"revision"`
+	// Change says in words which change made this revision, and SameAs is the
+	// revision whose content it repeats when an undo made it (see Undo).
+	Change     string     `json:"change,omitempty"`
+	SameAs     int        `json:"same_as,omitempty"`
 	SourcePath string     `json:"source_path,omitempty"`
 	LastSlice  *LastSlice `json:"last_slice,omitempty"`
 	// PlateRev is, per plate, the revision at which the plate last changed: a
@@ -176,6 +182,15 @@ func (s *Store) readMeta(id string) (*meta, error) {
 		m.recoverInterruptedSave()
 	}
 	return &m, nil
+}
+
+// savePending reports whether job.json is marked as in the middle of a save.
+func (s *Store) savePending(id string) bool {
+	data, err := os.ReadFile(filepath.Join(s.dir(id), metaFile))
+	var m struct {
+		Pending bool `json:"pending"`
+	}
+	return err == nil && json.Unmarshal(data, &m) == nil && m.Pending
 }
 
 func (s *Store) writeMeta(id string, m *meta) error {
@@ -362,6 +377,8 @@ type handle struct {
 	p      *threemf.Project
 	unlock func()
 
+	what         string       // the change in words, for the history
+	sameAs       int          // the revision an undo brings back, else 0
 	changed      bool         // the project was modified and must be saved
 	plates       map[int]bool // plates whose thumbnails must be rendered again
 	allPlates    bool
@@ -471,6 +488,9 @@ func (h *handle) commit() error {
 	if err != nil {
 		return errf(CodeInternal, "", "reading the project metadata failed: %v", err)
 	}
+	if err := h.s.keepVersion(h.id, onDisk); err != nil {
+		return err
+	}
 	onDisk.Pending = true
 	if err := h.s.writeMeta(h.id, onDisk); err != nil {
 		return errf(CodeInternal, "", "saving the project metadata failed: %v", err)
@@ -478,6 +498,11 @@ func (h *handle) commit() error {
 	// One attempt: Save itself retries the replacement for a few seconds and
 	// keeps the pending edit when the file stays held.
 	err = h.p.Save(path)
+	if errors.Is(err, threemf.ErrReopen) {
+		// The new file is in place, but the record still says a save is under way:
+		// the next read counts it as a change (recoverInterruptedSave).
+		return errf(CodeInternal, "call get_project to see the project, then go on from there", "the change was saved, but the project could not be read again: %v", err)
+	}
 	if err != nil {
 		// The file was not replaced: the record is as it was.
 		onDisk.Pending = false
@@ -490,11 +515,18 @@ func (h *handle) commit() error {
 	h.meta.Pending = false
 	h.meta.Revision++
 	h.meta.Updated = h.s.now()
+	h.meta.Change, h.meta.SameAs = h.what, h.sameAs
 	h.recordSaved()
 	if err := h.s.writeMeta(h.id, h.meta); err != nil {
 		return errf(CodeInternal, "", "saving the project metadata failed: %v", err)
 	}
 	h.changed = false
+	h.s.noteCurrent(h.id, h.meta)
+	slack := 1
+	if h.sameAs > 0 {
+		slack = undoSlack
+	}
+	h.s.pruneHistory(h.id, slack*maxHistoryVersions, int64(slack)*maxHistoryBytes)
 	return nil
 }
 
@@ -728,6 +760,7 @@ func (s *Store) realID(ref string) (string, bool) {
 func (m *meta) recoverInterruptedSave() {
 	m.Pending = false
 	m.Revision++
+	m.Change, m.SameAs = "a change that was interrupted", 0
 	if m.PlateRev == nil {
 		m.PlateRev = map[int]int{}
 	}
@@ -812,7 +845,10 @@ func (s *Store) recoverAside(id string) error {
 	if _, err := os.Stat(file); os.IsNotExist(err) {
 		if _, err := os.Stat(file + ".old"); err == nil {
 			if m, merr := s.readMeta(id); merr == nil {
-				m.recoverInterruptedSave()
+				// readMeta has counted the interrupted change when it was marked.
+				if !s.savePending(id) {
+					m.recoverInterruptedSave()
+				}
 				_ = s.writeMeta(id, m)
 			}
 			_ = os.Rename(file+".old", file)

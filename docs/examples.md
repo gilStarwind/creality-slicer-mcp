@@ -134,3 +134,4 @@ You ask: "Would finer layers or less infill make a big difference to this print?
 
    The reply has one row for the project as it is and one per variant: time and grams with the difference, layers, filament changes and cost. The project does not change.
 2. Keep the one you like with the call the reply gives, for example `update_settings` with `{"project": "bracket", "values": {"layer_height": 0.16}}`, then `slice_project`.
+3. If you change your mind, `undo_change` with `{"project": "bracket"}` takes the last change back. For a longer experiment, work on a copy: `duplicate_project` with `{"project": "bracket", "name": "bracket light"}`.

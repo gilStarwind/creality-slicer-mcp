@@ -458,6 +458,10 @@ func (s *Store) AddModel(ref string, req AddModelRequest) (*AddModelResult, erro
 	res := &AddModelResult{}
 	var addedIDs []int
 	err = s.write(ref, func(h *handle) error {
+		h.what = "added a model"
+		if req.Path != "" {
+			h.what = "added " + filepath.Base(req.Path)
+		}
 		cfg, err := h.cfg()
 		if err != nil {
 			return err
@@ -642,6 +646,7 @@ func (s *Store) UpdateObject(ref string, req UpdateObjectRequest) (*UpdateObject
 	res := &UpdateObjectResult{}
 	var objectID int
 	err := s.write(ref, func(h *handle) error {
+		h.what = "changed object " + req.Object
 		o, err := h.objectByRef(req.Object)
 		if err != nil {
 			return err
@@ -785,6 +790,7 @@ func (s *Store) UpdateObject(ref string, req UpdateObjectRequest) (*UpdateObject
 // RemoveObject removes an object with all its instances.
 func (s *Store) RemoveObject(ref, object string) (*Info, error) {
 	err := s.write(ref, func(h *handle) error {
+		h.what = "removed object " + object
 		o, err := h.objectByRef(object)
 		if err != nil {
 			return err
@@ -856,6 +862,7 @@ var subtypeNames = map[string]string{
 func (s *Store) AddModifier(ref string, req ModifierRequest) (*ModifierResult, error) {
 	res := &ModifierResult{}
 	err := s.write(ref, func(h *handle) error {
+		h.what = "added a modifier to " + req.Object
 		o, err := h.objectByRef(req.Object)
 		if err != nil {
 			return err
@@ -1006,6 +1013,7 @@ type RemovePartResult struct {
 func (s *Store) RemovePart(ref, object, part string) (*RemovePartResult, error) {
 	res := &RemovePartResult{}
 	err := s.write(ref, func(h *handle) error {
+		h.what = "removed part " + part + " of " + object
 		o, err := h.objectByRef(object)
 		if err != nil {
 			return err

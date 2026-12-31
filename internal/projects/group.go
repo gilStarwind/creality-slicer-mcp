@@ -40,7 +40,10 @@ type GroupResult struct {
 func (s *Store) GroupObjects(ref string, req GroupRequest) (*GroupResult, error) {
 	res := &GroupResult{}
 	var baseID int
-	err := s.write(ref, func(h *handle) error { return h.groupObjects(req, res, &baseID) })
+	err := s.write(ref, func(h *handle) error {
+		h.what = "grouped objects"
+		return h.groupObjects(req, res, &baseID)
+	})
 	if err != nil {
 		return nil, err
 	}

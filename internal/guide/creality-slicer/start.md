@@ -40,6 +40,8 @@ Find the key with search_settings, read it with describe_setting, then set it:
 
 That goes to update_settings (scope `project` by default). Pass `scope` `object` and a `target` to change one object only. Warnings mean a setting has no effect yet, for example a support option while `enable_support` is off.
 
+The latest changes to a project can be taken back: undo_change undoes the last one (call it again for the one before), and with `list` true it shows the kept versions. To experiment freely, work on a copy made with duplicate_project.
+
 ## 6. Slice
 
 ```json
