@@ -113,7 +113,7 @@ func (s *Server) createProject(ctx context.Context, _ *mcp.CallToolRequest, in c
 		body += fmt.Sprintf("\n\nBed type: %s (the bed Creality Print last used for this printer). Pass bed_type to choose another.", info.Plates[0].BedType)
 	}
 	body +=
-		"\n\nNext: add_model with {\"project\": \"" + info.ID + "\", \"path\": \"<absolute path of an .stl, .obj or .3mf>\"}." +
+		"\n\nNext: add_model with {\"project\": \"" + info.ID + "\", \"path\": \"<absolute path of an .stl, .obj, .3mf or .step>\"}." +
 			"\nFor a multi-colour print, each filament's type must match a spool loaded in the CFS: call get_guide with {\"topic\": \"multicolor-cfs\"}."
 	return successResult(front, body), nil, nil
 }

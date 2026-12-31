@@ -142,7 +142,7 @@ Show one project as text: no pictures (for those see `get_view`).
 
 - `project` (string, required).
 
-The front matter has the project fields, `printer`, `process`, `filaments`, `plates` (`index`, `name`, `objects`, `bed_type`, `first_layer_bed_c` (the first-layer bed temperature of every filament on the plate's bed type, one entry per filament; 0 means the filament does not support that plate type), `print_sequence`, `locked`), `overrides` (settings changed from the presets) and `last_slice`. The body lists filaments, plates, objects (name, id, plate, size in mm, position, rotation, filament, override count, parts, and the exclusion label once the project was sliced), the parts of each object (modifier, negative part, support enforcer or blocker) with kind, name, size and centre on the plate, the changed settings and warnings (see `check_project` for the list), among them `sequence_clearance` (a plate printed by object whose objects are too close or too tall for the extruder clearance, with the distance needed), `v72_by_layer_crash` (Creality Print 7.2 with two or more filaments on a plate printed by layer) and `range_no_layer_height` (a height range without `layer_height`). It ends with a `Next:` line that suggests `get_view`.
+The front matter has the project fields, `printer`, `process`, `filaments`, `plates` (`index`, `name`, `objects`, `bed_type`, `first_layer_bed_c` (the first-layer bed temperature of every filament on the plate's bed type, one entry per filament; 0 means the filament does not support that plate type), `print_sequence`, `locked`), `overrides` (settings changed from the presets) and `last_slice`. The body lists filaments, plates, objects (name, id, plate, size in mm, position, rotation, filament, override count, parts, and the exclusion label once the project was sliced), the parts of each object (modifier, negative part, support enforcer or blocker) with kind, name, size and centre on the plate, the parts of an object that has several (the first 40), the changed settings and warnings (see `check_project` for the list), among them `sequence_clearance` (a plate printed by object whose objects are too close or too tall for the extruder clearance, with the distance needed), `v72_by_layer_crash` (Creality Print 7.2 with two or more filaments on a plate printed by layer) and `range_no_layer_height` (a height range without `layer_height`). It ends with a `Next:` line that suggests `get_view`.
 
 ### `get_view`
 
@@ -161,7 +161,7 @@ The picture shows the bed (260 mm square on the K2, 350 mm on the K2 Plus, print
 
 ### `add_model`
 
-Add a model (`.stl`, `.obj` or `.3mf`) to a plate.
+Add a model (`.stl`, `.obj`, `.3mf`, `.step` or `.stp`) to a plate.
 
 - `project`, `path` (string, required).
 - `plate` (integer, optional, default 1), `position` (`[x, y]` or `[x, y, z]` mm from the corner of the object's own plate, optional: automatic placement without it), `rotation` (`[x, y, z]` degrees), `scale` (a number or `[x, y, z]`, above 0), `filament` (slot, default 1), `name`, `copies` (integer, default 1), `objects` (list of names: for a `.3mf`, take only these objects; default all).
@@ -172,6 +172,8 @@ Add a model (`.stl`, `.obj` or `.3mf`) to a plate.
 The first object on an empty plate goes to the middle of the bed; on a plate printed by object the objects are spaced by the clearance the printer needs.
 
 The front matter has `added` (id, name, plate, size, position, rotation, filament). The body says where each copy went and warns when the size looks like the wrong unit. A model that does not fit is a `conflict` error with the free area and what to try. A `.3mf` adds all its objects, or only the ones named in `objects` (an unknown name is an `invalid_input` error that lists the names in the file).
+
+A STEP file (`.step`, `.stp`) is converted to a mesh first; the reply says so (`converted_from: step`) and the file is only read. It becomes one object named after the file: every solid is a part of it, in its place and with its name from the file (a repeated name gets a number, a missing one is `solid <n>`, a name that is only a number gets `solid ` in front), so an assembly stays together. The size is true in mm whatever unit the file uses. The mesh is at most 0.01 mm from the surface (before `scale`) and turns at most 0.1 radian between triangles; for a model over 1000 mm the 0.01 mm grows with the size. Colours are listed in the reply, not applied. Loose surfaces and bodies that belong to no part are left out with a warning; missing colour or category data, gaps in the mesh or a volume more than 2% off are warnings too. A damaged file, one with missing geometry, structure or bodies, one with scaled or mirrored instances, one with no solids, over 200 MB, 500 solids or 3 million triangles, or a conversion over 3 minutes is an `invalid_input` error and adds nothing. The conversion uses Open CASCADE from a Python with the `cadquery` or `build123d` package, see `CREALITY_SLICER_MCP_STEP_PYTHON` in [configuration](configuration.md); Creality Print's command line cannot read STEP.
 
 ### `update_object`
 

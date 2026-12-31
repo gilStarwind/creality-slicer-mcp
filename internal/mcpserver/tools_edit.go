@@ -12,6 +12,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/sairaph/creality-slicer-mcp/internal/projects"
+	"github.com/sairaph/creality-slicer-mcp/internal/stepconv"
 )
 
 // scaleValue is the scale argument: one number for every axis, or [x, y, z].
@@ -124,6 +125,52 @@ func objectFrontOf(o projects.ObjectInfo) objectFront {
 type addModelFront struct {
 	baseFront `yaml:",inline"`
 	Added     []objectFront `yaml:"added"`
+	// ConvertedFrom is "step" when the file was converted to a mesh.
+	ConvertedFrom string `yaml:"converted_from,omitempty"`
+}
+
+// stepNote says how a STEP file became an object; scaled is whether the request
+// scales it, which scales the deviation too.
+func stepNote(r *stepconv.Result, scaled bool) string {
+	parts := fmt.Sprintf("its %d solids are the parts of the object, in their places", len(r.Parts))
+	if len(r.Parts) == 1 {
+		parts = "its one solid is the object"
+	}
+	before := ""
+	if scaled {
+		before = " before scaling"
+	}
+	text := fmt.Sprintf("Converted from STEP to a mesh in mm: %s; %d triangles, at most %.2g mm from the true surface%s. The STEP file is unchanged.\n", parts, r.Triangles, r.Tolerance, before)
+	// The colours of the file, each with its parts, in the order of the file.
+	var colours []string
+	of := map[string][]string{}
+	for _, p := range r.Parts {
+		if p.Colour == "" {
+			continue
+		}
+		if of[p.Colour] == nil {
+			colours = append(colours, p.Colour)
+		}
+		of[p.Colour] = append(of[p.Colour], p.Name)
+	}
+	if len(colours) < 2 {
+		return text
+	}
+	text += "Colours in the file, not applied (every part prints with the object's filament; to change some: update_settings, scope part, targets [\"<object>/<part>\"], values {\"extruder\": slot}):\n"
+	for i, c := range colours {
+		if i == 8 {
+			text += fmt.Sprintf("- %d more colours\n", len(colours)-i)
+			break
+		}
+		names := of[c]
+		more := ""
+		if len(names) > 6 {
+			more = fmt.Sprintf(" and %d more", len(names)-6)
+			names = names[:6]
+		}
+		text += fmt.Sprintf("- %s: %s%s\n", c, strings.Join(names, ", "), more)
+	}
+	return text
 }
 
 func (s *Server) addModel(ctx context.Context, _ *mcp.CallToolRequest, in addModelInput) (*mcp.CallToolResult, any, error) {
@@ -132,7 +179,7 @@ func (s *Server) addModel(ctx context.Context, _ *mcp.CallToolRequest, in addMod
 		return fail, nil, nil
 	}
 	before := warnCodesBefore(be, in.Project)
-	req := projects.AddModelRequest{Path: in.Path, Name: deref(in.Name), Rotation: rot3(in.Rotation), LayFlat: false, Objects: in.Objects, Names: in.Names, KeepPositions: boolOr(in.KeepPositions, false)}
+	req := projects.AddModelRequest{Ctx: ctx, Path: in.Path, Name: deref(in.Name), Rotation: rot3(in.Rotation), LayFlat: false, Objects: in.Objects, Names: in.Names, KeepPositions: boolOr(in.KeepPositions, false)}
 	req.X, req.Y, req.Z = xyz(in.Position)
 	if in.Plate != nil {
 		req.Plate = *in.Plate
@@ -158,6 +205,11 @@ func (s *Server) addModel(ctx context.Context, _ *mcp.CallToolRequest, in addMod
 	for _, o := range res.Added {
 		front.Added = append(front.Added, objectFrontOf(o))
 		fmt.Fprintf(&b, "- %s\n", objectLine(o))
+	}
+	if res.STEP != nil {
+		front.ConvertedFrom = "step"
+		scaled := req.ScaleAll != 0 && req.ScaleAll != 1 || in.Scale.axes != nil && req.Scale != [3]float64{1, 1, 1}
+		b.WriteString(stepNote(res.STEP, scaled))
 	}
 	writeWarnings(&b, withIntroduced(res.Warnings, before, res.Info))
 	b.WriteString("\nNext: get_view to look at the plate from another side, update_settings to change settings, or slice_project.")

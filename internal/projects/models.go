@@ -1,6 +1,7 @@
 package projects
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"os"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/sairaph/creality-slicer-mcp/internal/catalog"
 	"github.com/sairaph/creality-slicer-mcp/internal/mesh"
+	"github.com/sairaph/creality-slicer-mcp/internal/stepconv"
 	"github.com/sairaph/creality-slicer-mcp/internal/threemf"
 )
 
@@ -23,7 +25,9 @@ const (
 
 // AddModelRequest is add_model.
 type AddModelRequest struct {
-	Path string // .stl, .obj or .3mf (absolute)
+	// Ctx ends a running STEP conversion; nil never does.
+	Ctx  context.Context
+	Path string // .stl, .obj, .3mf, .step or .stp (absolute)
 	Name string // default: the file name
 	// Copies is how many objects to add (default 1).
 	Copies int
@@ -61,18 +65,28 @@ type AddModelResult struct {
 	Info     *Info
 	Added    []ObjectInfo
 	Warnings []string
+	// STEP says how a STEP file was converted; nil for a mesh file.
+	STEP *stepconv.Result
+}
+
+// checkModelPath refuses a path that is not absolute or names no readable file.
+func checkModelPath(path string) error {
+	if !filepath.IsAbs(path) {
+		return invalidf("pass an absolute path to an existing .stl, .obj, .3mf, .step or .stp file", "%q is not an absolute path", path)
+	}
+	if _, err := os.Stat(path); err != nil {
+		if os.IsNotExist(err) {
+			return invalidf("pass an absolute path to an existing .stl, .obj, .3mf, .step or .stp file", "the model file %q does not exist", path)
+		}
+		return invalidf("pass an absolute path to an existing .stl, .obj, .3mf, .step or .stp file", "the model file %q cannot be read: %v", path, err)
+	}
+	return nil
 }
 
 // loadModel reads the meshes of a model file.
 func loadModel(path string) ([]mesh.Placed, error) {
-	if !filepath.IsAbs(path) {
-		return nil, invalidf("pass an absolute path to an existing .stl, .obj or .3mf file", "%q is not an absolute path", path)
-	}
-	if _, err := os.Stat(path); err != nil {
-		if os.IsNotExist(err) {
-			return nil, invalidf("pass an absolute path to an existing .stl, .obj or .3mf file", "the model file %q does not exist", path)
-		}
-		return nil, invalidf("pass an absolute path to an existing .stl, .obj or .3mf file", "the model file %q cannot be read: %v", path, err)
+	if err := checkModelPath(path); err != nil {
+		return nil, err
 	}
 	var (
 		m   *mesh.Mesh
@@ -135,7 +149,7 @@ func loadModel(path string) ([]mesh.Placed, error) {
 		}
 		return items, nil
 	default:
-		return nil, invalidf("add_model reads .stl, .obj and .3mf files", "%q is not a supported model file", path)
+		return nil, invalidf("add_model reads .stl, .obj, .3mf, .step and .stp files", "%q is not a supported model file", path)
 	}
 	if err != nil {
 		return nil, invalidf("add_model takes STL, OBJ or 3MF meshes; check the path is absolute and the file is not empty", "%q is not a readable model: %v", path, err)
@@ -405,7 +419,16 @@ func orOne(v float64) float64 {
 
 // AddModel adds one or more objects from a model file.
 func (s *Store) AddModel(ref string, req AddModelRequest) (*AddModelResult, error) {
-	items, err := loadModel(req.Path)
+	var (
+		items []mesh.Placed
+		step  *stepconv.Result
+		err   error
+	)
+	if isSTEP(req.Path) {
+		items, step, err = s.loadSTEP(req.Ctx, req.Path)
+	} else {
+		items, err = loadModel(req.Path)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -455,7 +478,10 @@ func (s *Store) AddModel(ref string, req AddModelRequest) (*AddModelResult, erro
 			}
 		}
 	}
-	res := &AddModelResult{}
+	res := &AddModelResult{STEP: step}
+	if step != nil {
+		res.Warnings = append(res.Warnings, step.Warnings...)
+	}
 	var addedIDs []int
 	err = s.write(ref, func(h *handle) error {
 		h.what = "added a model"
@@ -573,7 +599,7 @@ func (s *Store) AddModel(ref string, req AddModelRequest) (*AddModelResult, erro
 				}
 				T := L.Then(mesh.Translate(cx-c[0], cy-c[1], z-float64(bb.Min[2])))
 				abs := h.absolute(T, plate)
-				o, err := h.p.AddObject(threemf.ObjectSpec{Name: name, Mesh: it.Mesh, Transform: &abs, Extruder: slot, Plate: plate})
+				o, err := h.addPlaced(threemf.ObjectSpec{Name: name, Mesh: it.Mesh, Transform: &abs, Extruder: slot, Plate: plate}, it.Parts)
 				if err != nil {
 					return invalidf("", "adding %q failed: %v", name, err)
 				}
@@ -974,7 +1000,7 @@ func (s *Store) AddModifier(ref string, req ModifierRequest) (*ModifierResult, e
 // pickObjects keeps the objects of a model file that the request names.
 func pickObjects(items []mesh.Placed, names []string, path string) ([]mesh.Placed, error) {
 	if !strings.EqualFold(filepath.Ext(path), ".3mf") {
-		return nil, invalidf("objects picks objects out of a .3mf file; leave it out for an STL or OBJ", "%q holds a single model, objects does not apply", path)
+		return nil, invalidf("objects picks objects out of a .3mf file; leave it out for an STL, OBJ or STEP file", "%q holds a single model, objects does not apply", path)
 	}
 	var out []mesh.Placed
 	for _, want := range names {

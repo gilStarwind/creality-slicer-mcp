@@ -1655,6 +1655,188 @@ def sc_size_huge(ctx):
 
 
 # --------------------------------------------------------------------------
+# [step]  STEP files; needs a Python with cadquery (CREALITY_SLICER_MCP_STEP_PYTHON when HOME is not the usual one)
+# --------------------------------------------------------------------------
+
+STEP_DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
+STEP_FILE = os.path.join(STEP_DATA, "assembly.step")
+# The file: a block 10x20x30 at the origin, a ball of radius 10 at x 40, a pin of radius 5 and height 20 at y 40.
+STEP_SIZE = (55.0, 55.0, 35.0)
+# An Arm (a Bracket 40x10x6 and a Pin of radius 3 and height 20 lying at its end) at the origin and once more at
+# x 100, turned 90 degrees about z; a third Pin at y 60, turned 30 degrees about x. No occurrence has a name.
+STEP_NESTED = os.path.join(STEP_DATA, "nested.step")
+STEP_NESTED_SIZE = (100.0, 62.598, 20.321)  # 60 + 3 cos 30, 20 cos 30 + 3
+
+
+def step_case(ctx, path, scale=1.0, scale_arg=None, want=STEP_SIZE, says=""):
+    pr = ctx.printer("0.4")
+    pid, _, _ = ctx.mk("step", pr, ["PLA", "PLA"])
+    before = open(path, "rb").read()
+    r = ctx.add(pid, path, **({"scale": scale_arg} if scale_arg else {}))
+    if r.is_error and "Open CASCADE, which comes with" in r.text:
+        ctx.skip("no Python with Open CASCADE found; set CREALITY_SLICER_MCP_STEP_PYTHON")
+    if r.is_error:
+        ctx.die("add_model failed: [%s] %s" % (r.code, r.short()))
+    ctx.check(open(path, "rb").read() == before, "the STEP file was changed")
+    ctx.check(r.front.get("converted_from") == "step", "the reply does not say converted_from: step")
+    added = r.front.get("added") or []
+    ctx.check(len(added) == 1, "expected one object, got %d" % len(added))
+    size = [float(v) for v in added[0]["size"]] if added else [0, 0, 0]
+    ctx.check(all(abs(a - b * scale) <= 0.03 * max(1, scale) for a, b in zip(size, want)),
+              "size %s, expected %s times %g" % (size, want, scale))
+    ctx.check(says in r.text, "the reply does not say %r: %s" % (says, r.short(600)))
+    ctx.check(("before scaling" in r.text) == bool(scale_arg), "the deviation is not stated right: %s" % r.short(300))
+    return pid, str(added[0]["id"]) if added else ""
+
+
+@scenario("step", "assembly-slices-with-true-size")
+def sc_step_assembly(ctx):
+    """An assembly of three named solids: one object with three parts, its true size, a part gets a filament, it slices."""
+    pid, obj = step_case(ctx, STEP_FILE)
+    body = ctx.must("get_project", project=pid).text
+    for name in ("block", "ball", "pin"):
+        ctx.check(name in body, "part %s is not listed" % name)
+    ctx.v72_by_layer_skip(2)
+    ctx.must("update_settings", project=pid, scope="part", target=obj + "/ball", values={"extruder": 2})
+    ctx.must("update_settings", project=pid, values={"enable_support": True})
+    sr = ctx.slice_ok(pid)
+    g = sr.gcode()
+    lh = g.hnum("layer_height") or 0.2
+    top = (g.hnum("initial_layer_print_height") or lh) + ((sr.layers or 0) - 1) * lh
+    ctx.check(abs(top - STEP_SIZE[2]) <= lh, "%s layers reach %g mm, expected 35" % (sr.layers, top))
+    ctx.check(g.tools_used() == [0, 1], "tools used %s, expected T0 and T1 (the ball has filament 2)" % g.tools_used())
+
+
+@scenario("step", "inch-file-has-its-true-size")
+def sc_step_inch(ctx):
+    """The same assembly in inches is 25.4 times larger; scaled by 0.1 it fits the bed."""
+    text = open(STEP_FILE, encoding="utf-8").read()
+    mm = "( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.) )"
+    if mm not in text:
+        ctx.die("the test file has no millimetre unit to replace")
+    text = text.replace(mm, "( CONVERSION_BASED_UNIT('INCH',#900001) LENGTH_UNIT() NAMED_UNIT(#900003) )")
+    at = text.rindex("ENDSEC;")
+    text = (text[:at] + "#900001 = LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(25.4),#900002);\n#900002 = " + mm + ";\n"
+            "#900003 = DIMENSIONAL_EXPONENTS(1.,0.,0.,0.,0.,0.,0.);\n" + text[at:])
+    path = os.path.join(ctx.tmp, "inch.stp")
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    step_case(ctx, path, scale=2.54, scale_arg=0.1)
+
+
+def step_edited(ctx, name, edits, extra=""):
+    """A copy of the test assembly with regular expression edits, each of which must match, and more entities."""
+    text = open(STEP_FILE, encoding="utf-8").read()
+    for pattern, new, count in edits:
+        text, n = re.subn(pattern, new, text, count=count)
+        if not n:
+            ctx.die("the test file has nothing that matches %s" % pattern)
+    at = text.rindex("ENDSEC;")
+    text = text[:at] + extra + text[at:]
+    path = os.path.join(ctx.tmp, name)
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    return path
+
+
+@scenario("step", "nested-assembly-names-and-places")
+def sc_step_nested(ctx):
+    """Turned sub-assemblies that use a part several times, occurrences without names: product names, true places."""
+    pid, obj = step_case(ctx, STEP_NESTED, want=STEP_NESTED_SIZE)
+    body = ctx.must("get_project", project=pid).text
+    for name in ("Bracket", "Bracket 2", "Pin", "Pin 2", "Pin 3"):
+        ctx.check("| %s |" % name in body, "part %s is not listed" % name)
+    ctx.check("NAUO" not in body, "a made-up name is listed")
+
+
+@scenario("step", "unnamed-solids-are-addressable")
+def sc_step_unnamed(ctx):
+    """Products named by numbers, occurrences not at all: the parts keep the number as "solid <number>", and a setting
+    reaches the right one, also when the number is the id of another part."""
+    for name, numbers, target, want in (
+            ("same", (7, 7, 7), "solid 7 2", ["solid 7", "solid 7 2", "solid 7 3"]),
+            ("ids", (3, 1, 2), "solid 1", ["solid 3", "solid 1", "solid 2"]),
+            ("partno", (1002345, 1002346, 1002347), "solid 1002346", ["solid 1002345", "solid 1002346", "solid 1002347"])):
+        edits = [(r"PRODUCT\('%s','%s'" % (old, old), "PRODUCT('%d','%d'" % (new, new), 1)
+                 for old, new in zip(("asm", "block", "ball", "pin"), (9,) + numbers)]
+        edits.append((r"(NEXT_ASSEMBLY_USAGE_OCCURRENCE\('\d+',)'\w+'", r"\1''", 0))
+        pid, obj = step_case(ctx, step_edited(ctx, name + ".step", edits))
+        ctx.must("update_settings", project=pid, scope="part", target=obj + "/" + target, values={"extruder": 2})
+        rows = [l.split(" | ") for l in ctx.must("get_project", project=pid).text.splitlines() if "| solid " in l]
+        # The ball is the second part, and the one that was changed.
+        ctx.check([(r[3], r[-1].strip()) for r in rows] == list(zip(want, ("-", "2", "-"))), "%s: part rows %s" % (name, rows))
+
+
+# The block becomes two instances of itself: one in its place, one placed by #900012.
+STEP_MAPPED = (r"#40 = ADVANCED_BREP_SHAPE_REPRESENTATION\('',\(#11,#41\),#371\)",
+               "#40 = SHAPE_REPRESENTATION('',(#11,#900002,#900003),#371)", 1)
+STEP_OPERATOR = """#900000 = SHAPE_REPRESENTATION('',(#11,#41),#371);
+#900001 = REPRESENTATION_MAP(#11,#900000);
+#900002 = MAPPED_ITEM('',#900001,#11);
+#900003 = MAPPED_ITEM('',#900001,#900012);
+#900010 = CARTESIAN_POINT('',(-60.,0.,0.));
+#900012 = CARTESIAN_TRANSFORMATION_OPERATOR_3D('','',$,#900020,#900021,#900010,%s,$);
+#900020 = DIRECTION('',(0.,2.,0.));
+#900021 = DIRECTION('',(%s,0.,0.));
+"""
+
+
+@scenario("step", "scaled-or-mirrored-instance-refused")
+def sc_step_operator(ctx):
+    """An instance that is moved and turned is imported in its place; one that is scaled, mirrored or
+    written as a complex entity, which Open CASCADE cannot read, is a clear error."""
+    # The block is 10x20 in x and y: turned about z and moved to x -60 it starts at x -70.
+    step_case(ctx, step_edited(ctx, "turned.step", [STEP_MAPPED], STEP_OPERATOR % ("$", "-1.")), want=(120.0, 55.0, 35.0))
+    pid, _, _ = ctx.mk("operator", ctx.printer("0.4"), ["PLA"])
+    turned = STEP_OPERATOR % ("$", "-1.")
+    unread = turned.replace("CARTESIAN_TRANSFORMATION_OPERATOR_3D('','',$,#900020,#900021,#900010,$,$)",
+                            "( CARTESIAN_TRANSFORMATION_OPERATOR(#900020,#900021,#900010,$) CARTESIAN_TRANSFORMATION_OPERATOR_3D($) "
+                            "FUNCTIONALLY_DEFINED_TRANSFORMATION('',$) GEOMETRIC_REPRESENTATION_ITEM() REPRESENTATION_ITEM('') )")
+    ctx.check(unread != turned, "the complex entity was not written")
+    for name, extra in (("scaled", STEP_OPERATOR % ("2.", "-1.")), ("mirrored", STEP_OPERATOR % ("1.", "1.")), ("complex", unread)):
+        r = ctx.add(pid, step_edited(ctx, name + ".step", [STEP_MAPPED], extra))
+        ctx.check(r.is_error and r.code == "invalid_input" and "scaled, mirrored" in r.text and "real size" in r.text,
+                  "%s: expected invalid_input, got %s %s" % (name, r.code, r.short()))
+        ctx.note(r.short(200))
+
+
+@scenario("step", "complete-parts-are-imported")
+def sc_step_harmless(ctx):
+    """A body that no part uses and dead references in colours and categories do not stop the import; the reply says so."""
+    step_case(ctx, step_edited(ctx, "orphan.step", [(r"DATA;", "DATA;", 1)], "#900010 = MANIFOLD_SOLID_BREP('',#42);\n"),
+              says="1 solid body(s) of the STEP file belong to no part")
+    for name, pattern in (("style", r"(STYLED_ITEM\('color',\()#\d+"), ("category", r"(PRODUCT_RELATED_PRODUCT_CATEGORY\('part',\$,\()#\d+")):
+        step_case(ctx, step_edited(ctx, name + ".step", [(pattern, r"\1#999999", 1)]), says="1 reference(s) in the colours or categories")
+
+
+@scenario("step", "missing-solid-refused")
+def sc_step_missing(ctx):
+    """A body whose surfaces are missing is an error, not an import without it: a dead reference, an empty shell."""
+    pid, _, _ = ctx.mk("missing", ctx.printer("0.4"), ["PLA"])
+    for name, edit in (("reference.step", (r"(MANIFOLD_SOLID_BREP\('',)#\d+", r"\1#999999", 1)),
+                       ("shell.step", (r"(CLOSED_SHELL\('',\()[^)]*", r"\1", 1))):
+        r = ctx.add(pid, step_edited(ctx, name, [edit]))
+        if r.is_error and "Open CASCADE, which comes with" in r.text:
+            ctx.skip("no Python with Open CASCADE found; set CREALITY_SLICER_MCP_STEP_PYTHON")
+        ctx.check(r.is_error and r.code == "invalid_input" and "damaged or incomplete" in r.text,
+                  "%s: expected invalid_input, got %s %s" % (name, r.code, r.short()))
+        ctx.note(r.short(200))
+
+
+@scenario("step", "damaged-file-refused")
+def sc_step_damaged(ctx):
+    """A STEP file cut in half is a clear error and adds nothing."""
+    path = os.path.join(ctx.tmp, "cut.step")
+    text = open(STEP_FILE, encoding="utf-8").read()
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(text[:len(text) // 2])
+    pid, _, _ = ctx.mk("cut", ctx.printer("0.4"), ["PLA"])
+    r = ctx.add(pid, path)
+    ctx.check(r.is_error and r.code == "invalid_input", "expected invalid_input, got %s %s" % (r.code, r.short()))
+    ctx.note(r.short(200))
+
+
+# --------------------------------------------------------------------------
 # [fans]  observation only
 # --------------------------------------------------------------------------
 

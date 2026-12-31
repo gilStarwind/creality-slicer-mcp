@@ -145,6 +145,14 @@ func TestSettingsOnlyTextFeedback(t *testing.T) {
 	}
 }
 
+// A wrong Python for STEP files must not stop the server.
+func TestSettingsStepPythonIsNotChecked(t *testing.T) {
+	t.Setenv(EnvStepPython, " no/such python ")
+	if s, err := SettingsFromEnv(); err != nil || s.StepPython != "no/such python" {
+		t.Errorf("SettingsFromEnv() = %+v, %v", s, err)
+	}
+}
+
 func TestSettingsPrinter(t *testing.T) {
 	t.Setenv(EnvCmd, "")
 	for value, want := range map[string]string{"": DefaultPrinter, "  ": DefaultPrinter, " Creality K2 Plus 0.4 nozzle ": "Creality K2 Plus 0.4 nozzle"} {

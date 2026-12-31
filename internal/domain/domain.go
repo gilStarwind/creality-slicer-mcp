@@ -43,6 +43,9 @@ const (
 	// EnvPrinter names the printer preset used where none is given, such as
 	// "Creality K2 Plus 0.4 nozzle". Unset means DefaultPrinter.
 	EnvPrinter = "CREALITY_SLICER_MCP_PRINTER"
+	// EnvStepPython names the Python that reads STEP files: one that has Open
+	// CASCADE (the cadquery or build123d package). Unset means it is looked for.
+	EnvStepPython = "CREALITY_SLICER_MCP_STEP_PYTHON"
 )
 
 // DefaultPrinter is the printer preset used when EnvPrinter is unset, and
@@ -148,6 +151,9 @@ type Settings struct {
 	// is read: the doctor, the status and the tools that need it report a name
 	// that is not installed.
 	Printer string
+	// StepPython is CREALITY_SLICER_MCP_STEP_PYTHON, or empty. It is not checked
+	// here: only STEP files need it, so a wrong path must not stop the server.
+	StepPython string
 }
 
 // DefaultPrinter is the printer preset used where none is named: Printer, or
@@ -189,6 +195,7 @@ func SettingsFromEnv() (Settings, error) {
 		}
 	}
 	s.Printer = strings.TrimSpace(os.Getenv(EnvPrinter))
+	s.StepPython = strings.TrimSpace(os.Getenv(EnvStepPython))
 	if v := strings.TrimSpace(os.Getenv(EnvCmd)); v != "" {
 		resolved, err := ResolveCmd(v)
 		if err != nil {
