@@ -184,7 +184,7 @@ func (c Converter) attempt(ctx, runCtx context.Context, limit time.Duration, pyt
 	}})
 	switch {
 	case err != nil:
-		return m, fmt.Sprintf("the Python %q could not be started: %v", python, err), nil
+		return m, fmt.Sprintf("the Python \"%s\" could not be started: %v", python, err), nil
 	case res.Killed && ctx.Err() != nil:
 		return m, "", ctx.Err()
 	case res.Killed:
@@ -204,14 +204,14 @@ func (c Converter) attempt(ctx, runCtx context.Context, limit time.Duration, pyt
 		}
 		// Before the marker, or with the exit code of a failed Python, it is not the file.
 		if _, err := os.Stat(loaded); err != nil || res.ExitCode == 1 && !res.Signaled {
-			return m, fmt.Sprintf("the Python %q could not run the converter (%s)", python, how), nil
+			return m, fmt.Sprintf("the Python \"%s\" could not run the converter (%s)", python, how), nil
 		}
 		return m, "", &Error{"the STEP converter ended without a result (" + how + ")", exportHint}
 	}
 	switch m.Error {
 	case "":
 	case "no_opencascade":
-		return m, fmt.Sprintf("the Python %q cannot load Open CASCADE (%s)", python, m.Message), nil
+		return m, fmt.Sprintf("the Python \"%s\" cannot load Open CASCADE (%s)", python, m.Message), nil
 	case "incomplete":
 		return m, "", &Error{"the STEP file is damaged or incomplete: " + m.Message + "; nothing was added", exportHint}
 	case "distorted":
@@ -361,7 +361,7 @@ func copyStep(path, dst string) error {
 		return &Error{fmt.Sprintf("the STEP file cannot be read: %v", err), "check the path"}
 	}
 	if !info.Mode().IsRegular() {
-		return &Error{fmt.Sprintf("%q is not a file", path), "pass the path of a .step or .stp file"}
+		return &Error{fmt.Sprintf("\"%s\" is not a file", path), "pass the path of a .step or .stp file"}
 	}
 	tooLarge := &Error{fmt.Sprintf("the STEP file is over %d MB", maxBytes>>20), "export the parts you want to print as files of their own, or as STL or 3MF"}
 	if info.Size() > maxBytes {
@@ -379,7 +379,7 @@ func copyStep(path, dst string) error {
 	}
 	head = head[:n]
 	if !bytes.Contains(head, []byte("ISO-10303-21")) {
-		return &Error{fmt.Sprintf("%q is not a STEP file: it does not start with ISO-10303-21", path), exportHint}
+		return &Error{fmt.Sprintf("\"%s\" is not a STEP file: it does not start with ISO-10303-21", path), exportHint}
 	}
 	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {

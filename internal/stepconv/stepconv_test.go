@@ -498,3 +498,13 @@ func TestHasGapsIgnoresSlivers(t *testing.T) {
 		t.Error("the missing triangle was not seen")
 	}
 }
+
+// The paths in messages are for people: a Windows path keeps its single backslashes.
+func TestMessagesShowPathsAsTheyAre(t *testing.T) {
+	const python = `C:\no such\python.exe`
+	if err := CheckPython(python); err == nil || !strings.Contains(err.Error(), `"`+python+`"`) {
+		t.Errorf("CheckPython: %v", err)
+	}
+	_, err := Converter{}.Convert(context.Background(), `C:\no such\part.step`)
+	wantError(t, err, `C:\no such\part.step`)
+}

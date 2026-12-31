@@ -14,7 +14,7 @@ import (
 
 // CheckPython checks the Python the user configured: an absolute path of a file.
 func CheckPython(path string) error {
-	bad := func(why string) error { return fmt.Errorf("%s is %q, which %s", domain.EnvStepPython, path, why) }
+	bad := func(why string) error { return fmt.Errorf("%s is \"%s\", which %s", domain.EnvStepPython, path, why) }
 	if !filepath.IsAbs(path) {
 		return bad("is not an absolute path")
 	}
