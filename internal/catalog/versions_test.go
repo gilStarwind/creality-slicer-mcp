@@ -195,3 +195,23 @@ func TestEmbedded80Facts(t *testing.T) {
 		t.Error("hot_plate_temp must be limited to 120 in 8.0")
 	}
 }
+
+// The default of a setting is valid even when it is not among the listed choices.
+func TestDefaultChoiceIsValid(t *testing.T) {
+	for _, v := range Versions() {
+		c := mustLoad(t, v)
+		for _, o := range c.Options() {
+			if s, ok := o.Default.(string); ok && o.ValueType == "enum" {
+				if err := o.checkValue(s); err != nil {
+					t.Errorf("%s: %v", v, err)
+				}
+			}
+		}
+		if err := c.Validate("support_ironing_pattern", "zig-zag", ScopeObject, ValidateOptions{}); err != nil {
+			t.Errorf("%s: %v", v, err)
+		}
+		if err := c.Validate("support_ironing_pattern", "grid", ScopeObject, ValidateOptions{}); err == nil {
+			t.Errorf("%s: grid is accepted", v)
+		}
+	}
+}

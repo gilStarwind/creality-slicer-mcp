@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -180,6 +181,9 @@ func (o *Option) checkScalar(v any, idx int) error {
 					return nil
 				}
 			}
+			if o.isDefault(s) {
+				return nil // support_ironing_pattern: its default is not among its choices
+			}
 			hint := ""
 			for i, l := range o.Enum.Labels {
 				if i < len(o.Enum.Values) && strings.EqualFold(l, s) {
@@ -198,6 +202,15 @@ func (o *Option) checkScalar(v any, idx int) error {
 		}
 	}
 	return nil
+}
+
+// isDefault reports whether s is the default of the setting, or of one of its
+// elements.
+func (o *Option) isDefault(s string) bool {
+	if elems, ok := asSlice(o.Default); ok {
+		return slices.Contains(elems, any(s))
+	}
+	return o.Default == any(s)
 }
 
 func (o *Option) unit() string {

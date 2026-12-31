@@ -955,9 +955,9 @@ func TestPlateSpiralModeIsWrittenAsABoolalpha(t *testing.T) {
 	}
 }
 
-// add_model from a slicer project takes the model parts only: a modifier and a
-// negative part are not merged into the solid.
-func TestAddModelFromAProjectSkipsModifiersAndNegativeParts(t *testing.T) {
+// add_model from a slicer project keeps a modifier and a negative part as what
+// they are: they are not merged into the solid.
+func TestAddModelFromAProjectKeepsModifiersAndNegativeParts(t *testing.T) {
 	e := newEnv(t)
 	src := e.newProject(t, "WithVolumes")
 	e.addBox(t, src.ID, "solid", 20, 20, 20)
@@ -984,10 +984,16 @@ func TestAddModelFromAProjectSkipsModifiersAndNegativeParts(t *testing.T) {
 	if o.Name != "solid" || math.Abs(o.Size[0]-20) > 1e-3 || math.Abs(o.Size[1]-20) > 1e-3 || math.Abs(o.Size[2]-20) > 1e-3 {
 		t.Fatalf("the object is %v %q, want the 20 mm solid alone", o.Size, o.Name)
 	}
-	if len(o.Parts) != 1 {
+	if len(o.Parts) != 3 || o.Parts[1].Name != "mod" || o.Parts[1].Subtype != threemf.SubtypeModifier || o.Parts[1].Overrides != 1 || o.Parts[2].Name != "hole" || o.Parts[2].Subtype != threemf.SubtypeNegative {
 		t.Errorf("parts %+v", o.Parts)
 	}
-	if len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0], "2 modifier, negative or support part(s)") || !strings.Contains(res.Warnings[0], "open_project keeps them all") {
+	for i, v := range o.Parts[1].Size {
+		if math.Abs(v-60) > 1e-3 || math.Abs(o.Parts[1].Center[i]-o.Position[i]) > 1e-3 && i < 2 {
+			t.Errorf("the modifier is %v at %v, the object at %v", o.Parts[1].Size, o.Parts[1].Center, o.Position)
+			break
+		}
+	}
+	if len(res.Warnings) != 0 {
 		t.Fatalf("warnings %v", res.Warnings)
 	}
 	// open_project keeps them

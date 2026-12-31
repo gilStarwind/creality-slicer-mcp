@@ -2,6 +2,7 @@ package projects
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -32,7 +33,8 @@ type AddModelRequest struct {
 	Name string // default: the file name
 	// Copies is how many objects to add (default 1).
 	Copies int
-	// Filament is the slot the object prints with (1 based, default 1).
+	// Filament is the slot all of the object prints with (1 based). 0 keeps the
+	// filaments an object has in a slicer project, and is slot 1 for other files.
 	Filament int
 	// Plate is the plate to put it on; 0 uses the first plate it fits on.
 	Plate int
@@ -87,15 +89,12 @@ func checkModelPath(path string) error {
 	return nil
 }
 
-// loadModel reads the meshes of a model file.
-func loadModel(path string) ([]mesh.Placed, error) {
+// loadModel reads the objects of a model file.
+func loadModel(path string) (file modelFile, err error) {
 	if err := checkModelPath(path); err != nil {
-		return nil, err
+		return file, err
 	}
-	var (
-		m   *mesh.Mesh
-		err error
-	)
+	var m *mesh.Mesh
 	name := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
 	switch strings.ToLower(filepath.Ext(path)) {
 	case ".stl":
@@ -104,28 +103,40 @@ func loadModel(path string) ([]mesh.Placed, error) {
 		m, err = mesh.ReadOBJ(path)
 	case ".3mf":
 		items, e := mesh.Read3MF(path)
-		if e != nil {
-			return nil, invalidf("export the file from Creality Print as a 3MF project, or add_model a mesh (STL, OBJ, 3MF) instead", "%q is not a readable 3MF: %v", path, e)
+		unreadable := func(e error) (modelFile, error) {
+			return modelFile{}, invalidf("export the file from Creality Print as a 3MF project, or add_model a mesh (STL, OBJ, 3MF) instead", "%q is not a readable 3MF: %v", path, e)
 		}
-		if len(items) == 0 {
-			return nil, invalidf("the file has no model objects; add_model another file", "%q holds no models", path)
+		if errors.Is(e, mesh.ErrTooLarge) {
+			return unreadable(e)
+		}
+		if e == nil && len(items) == 0 {
+			return file, invalidf("the file has no model objects; add_model another file", "%q holds no models", path)
 		}
 		// A slicer project keeps the object names in its own settings, not in the
 		// model file: take them from there when the items line up.
-		if sp, oerr := threemf.Open(path); oerr == nil {
-			// A slicer project: only the model parts of each object count. Modifiers,
+		sp, oerr := threemf.Open(path)
+		if errors.Is(oerr, mesh.ErrTooLarge) {
+			return unreadable(oerr)
+		}
+		if oerr == nil {
+			defer sp.Close()
+			// A slicer project: its objects keep their parts and settings. Modifiers,
 			// negative parts and support blockers or enforcers are volumes that shape
 			// the print, not geometry (Read3MF would merge them into the solid).
 			if sp.IsSlicerProject {
-				if own, ok := modelPartsOf(sp); ok {
-					sp.Close()
-					for i := range own {
-						if own[i].Unnamed {
-							own[i].Name, own[i].Unnamed = fmt.Sprintf("%s %d", name, i+1), false
+				own, err := modelPartsOf(sp)
+				if err != nil {
+					return unreadable(err)
+				}
+				if len(own.objects) > 0 {
+					for i := range own.objects {
+						if o := &own.objects[i]; o.Unnamed {
+							o.Name, o.Unnamed = fmt.Sprintf("%s %d", name, i+1), false
 						}
 					}
 					return own, nil
 				}
+				file.warnings = append(file.warnings, "no object of this slicer project has a model part that can be read as one, so each was added as a single plain mesh: its parts, filaments and settings are lost")
 			}
 			if sp.IsSlicerProject && len(sp.Items) == len(items) {
 				w, d := bedSize(sp.Settings)
@@ -142,7 +153,11 @@ func loadModel(path string) ([]mesh.Placed, error) {
 					seen[it.ObjectID]++
 				}
 			}
-			sp.Close()
+		} else if threemf.HasObjectSettings(path) {
+			file.warnings = append(file.warnings, fmt.Sprintf("the file cannot be read as a slicer project (%v): it was added as plain meshes, and any parts, filaments and settings it has are lost", oerr))
+		}
+		if e != nil {
+			return unreadable(e)
 		}
 		// An object the file does not name (FreeCAD exports carry no names) gets
 		// the file name and its place in the file: "bracket 1", "bracket 2".
@@ -151,14 +166,17 @@ func loadModel(path string) ([]mesh.Placed, error) {
 				items[i].Name, items[i].Unnamed = fmt.Sprintf("%s %d", name, i+1), false
 			}
 		}
-		return items, nil
+		for _, it := range items {
+			file.objects = append(file.objects, fileObject{Placed: it})
+		}
+		return file, nil
 	default:
-		return nil, invalidf("add_model reads .stl, .obj, .3mf, .step and .stp files", "%q is not a supported model file", path)
+		return file, invalidf("add_model reads .stl, .obj, .3mf, .step and .stp files", "%q is not a supported model file", path)
 	}
 	if err != nil {
-		return nil, invalidf("add_model takes STL, OBJ or 3MF meshes; check the path is absolute and the file is not empty", "%q is not a readable model: %v", path, err)
+		return file, invalidf("add_model takes STL, OBJ or 3MF meshes; check the path is absolute and the file is not empty", "%q is not a readable model: %v", path, err)
 	}
-	return []mesh.Placed{{Name: name, Mesh: m}}, nil
+	return modelFile{objects: []fileObject{{Placed: mesh.Placed{Name: name, Mesh: m}}}}, nil
 }
 
 // occupied returns the footprints of the instances on a plate, except the
@@ -357,13 +375,14 @@ func (g *rectGrid) hits(c rect) bool {
 	return false
 }
 
-// modelPartsOf builds one Placed per printable build item of a slicer project
-// from the normal (model) parts of its object, in file coordinates, with the
-// origin of its plate. It reports false when a part cannot be read, so the caller
-// can fall back to the plain 3MF reader.
-func modelPartsOf(sp *threemf.Project) ([]mesh.Placed, bool) {
+// modelPartsOf builds one fileObject per printable build item of a slicer project
+// in file coordinates, with the origin of its plate. Its Mesh is the normal
+// (model) parts only. A part that cannot be read is left out, and so is an object
+// without a model part. With no objects the caller falls back to the plain 3MF
+// reader. A mesh over the size limit is an error.
+func modelPartsOf(sp *threemf.Project) (file modelFile, err error) {
 	w, d := bedSize(sp.Settings)
-	var out []mesh.Placed
+	file.warnings = unreadData(sp)
 	seen := map[int]int{}
 	for _, it := range sp.Items {
 		inst := seen[it.ObjectID]
@@ -373,31 +392,40 @@ func modelPartsOf(sp *threemf.Project) ([]mesh.Placed, bool) {
 		}
 		o := sp.Object(it.ObjectID)
 		if o == nil {
+			o = &threemf.Object{ID: it.ObjectID} // an instance of nothing
+		}
+		parts, skipped, err := fileParts(sp, o, it.Transform)
+		if err != nil {
+			return modelFile{}, err
+		}
+		if len(parts) == 0 {
+			name := strconv.Quote(o.Name)
+			if o.Name == "" {
+				name = strconv.Itoa(o.ID)
+			}
+			text := fmt.Sprintf("object %s was left out: it has no model part that can be read", name)
+			if len(skipped) > 0 {
+				text += " (" + strings.Join(skipped, "; ") + ")"
+			}
+			if l := (leftObject{o.Name, text}); !slices.Contains(file.left, l) {
+				file.left = append(file.left, l)
+			}
 			continue
 		}
 		merged := &mesh.Mesh{}
-		var skipped []string
-		for _, p := range o.Parts {
-			if p.Subtype != threemf.SubtypeNormal {
-				skipped = append(skipped, p.Name)
-				continue
+		for _, p := range parts {
+			if p.subtype == threemf.SubtypeNormal {
+				merged.Append(p.mesh)
 			}
-			m, err := sp.LoadMesh(p)
-			if err != nil {
-				return nil, false
-			}
-			merged.Append(m.Transformed(p.ComponentTransform))
 		}
-		if len(merged.Triangles) == 0 {
-			continue
-		}
-		pl := mesh.Placed{Name: o.Name, Mesh: merged.Transformed(it.Transform), Unnamed: o.Name == "", Skipped: skipped}
+		pl := fileObject{Placed: mesh.Placed{Name: o.Name, Mesh: merged, Unnamed: o.Name == ""}, parts: parts, from: settingsOf(sp, o)}
+		pl.from.skipped = skipped
 		if plate := sp.PlateOf(it.ObjectID, inst); plate != nil && w > 0 {
 			pl.Origin = threemf.PlateOrigin(plate.Index, len(sp.Plates), w, d)
 		}
-		out = append(out, pl)
+		file.objects = append(file.objects, pl)
 	}
-	return out, len(out) > 0
+	return file, nil
 }
 
 // bedSize is the width and depth of the printable area in whole millimetres
@@ -424,20 +452,22 @@ func orOne(v float64) float64 {
 // AddModel adds one or more objects from a model file.
 func (s *Store) AddModel(ref string, req AddModelRequest) (*AddModelResult, error) {
 	var (
-		items []mesh.Placed
+		file  modelFile
+		items []fileObject
 		step  *stepconv.Result
 		err   error
 	)
 	if isSTEP(req.Path) {
 		items, step, err = s.loadSTEP(req.Ctx, req.Path)
 	} else {
-		items, err = loadModel(req.Path)
+		file, err = loadModel(req.Path)
+		items = file.objects
 	}
 	if err != nil {
 		return nil, err
 	}
 	if len(req.Objects) > 0 {
-		if items, err = pickObjects(items, req.Objects, req.Path); err != nil {
+		if items, file.left, err = pickObjects(file, req.Objects, req.Path); err != nil {
 			return nil, err
 		}
 	}
@@ -482,7 +512,10 @@ func (s *Store) AddModel(ref string, req AddModelRequest) (*AddModelResult, erro
 			}
 		}
 	}
-	res := &AddModelResult{STEP: step}
+	res := &AddModelResult{STEP: step, Warnings: file.warnings}
+	for _, l := range file.left {
+		res.Warnings = append(res.Warnings, l.why)
+	}
 	if step != nil {
 		res.Warnings = append(res.Warnings, step.Warnings...)
 	}
@@ -497,11 +530,7 @@ func (s *Store) AddModel(ref string, req AddModelRequest) (*AddModelResult, erro
 			return err
 		}
 		nfil := len(cfg.List("filament_settings_id"))
-		slot := req.Filament
-		if slot == 0 {
-			slot = 1
-		}
-		if slot < 1 || slot > nfil {
+		if slot := req.Filament; slot < 0 || slot > nfil {
 			return invalidf(fmt.Sprintf("use a filament from 1 to %d", nfil), "the project has %d filament(s); filament %d does not exist", nfil, slot)
 		}
 		var errs keyErrors
@@ -526,7 +555,7 @@ func (s *Store) AddModel(ref string, req AddModelRequest) (*AddModelResult, erro
 		// add puts one object on a plate, its transform relative to the plate.
 		add := func(a newObject, T mesh.Matrix, plate int) (int, error) {
 			abs := h.absolute(T, plate)
-			o, err := h.addPlaced(threemf.ObjectSpec{Name: a.name, Mesh: a.m, Transform: &abs, Extruder: slot, Plate: plate}, a.parts)
+			o, err := h.addPlaced(threemf.ObjectSpec{Name: a.name, Mesh: a.m, Transform: &abs, Plate: plate}, a.own)
 			if err != nil {
 				return 0, invalidf("", "adding %q failed: %v", a.name, err)
 			}
@@ -534,6 +563,9 @@ func (s *Store) AddModel(ref string, req AddModelRequest) (*AddModelResult, erro
 				if err := h.p.SetObjectOverride(o.ID, key, ov[key]); err != nil {
 					return 0, errf(CodeInternal, "", "%v", err)
 				}
+			}
+			if err := h.addRanges(o, a.own.ranges); err != nil {
+				return 0, errf(CodeInternal, "", "%v", err)
 			}
 			addedIDs = append(addedIDs, o.ID)
 			h.touchPlate(plate)
@@ -559,7 +591,7 @@ func (s *Store) AddModel(ref string, req AddModelRequest) (*AddModelResult, erro
 				return (plateFor == 0 || pl.Index == plateFor) && h.plateSequence(pl.Index) != "by object"
 			})
 			for i, a := range rest {
-				if i > 0 && a.m == rest[i-1].m || !h.tooLarge(part{a.m, a.l, h.needsBox(nil, ov)}, byLayer && !kept) {
+				if i > 0 && a.m == rest[i-1].m || !h.tooLarge(part{a.m, a.l, a.boxed}, byLayer && !kept) {
 					continue
 				}
 				b, _ := bboxOf(a.m, a.l)
@@ -576,6 +608,7 @@ func (s *Store) AddModel(ref string, req AddModelRequest) (*AddModelResult, erro
 			}
 			return &e
 		}
+		var owns []carried // of the items
 		for i, it := range items {
 			base := req.Name
 			if len(req.Names) > 0 {
@@ -602,9 +635,17 @@ func (s *Store) AddModel(ref string, req AddModelRequest) (*AddModelResult, erro
 			if g := mesh.GuessUnits(bb); g.Suspicious {
 				res.Warnings = append(res.Warnings, fmt.Sprintf("%s: %s", base, g.Reason))
 			}
-			if len(it.Skipped) > 0 {
-				res.Warnings = append(res.Warnings, fmt.Sprintf("%s: %d modifier, negative or support part(s) of the project were not imported (%s); add_model takes the model parts, open_project keeps them all", base, len(it.Skipped), strings.Join(it.Skipped, ", ")))
+			own, notes, clashes := h.carry(it, L, req.Filament, nfil)
+			owns = append(owns, own)
+			for i, n := range notes {
+				notes[i] = fmt.Sprintf("%s: %s", base, n)
 			}
+			for _, n := range append(notes, clashes...) { // the same for every instance, the clashes for every object
+				if !slices.Contains(res.Warnings, n) {
+					res.Warnings = append(res.Warnings, n)
+				}
+			}
+			boxed := h.boxed(own, ov)
 			size := size3(bb)
 			c := center3(bb)
 			for k := 0; k < copies; k++ {
@@ -616,7 +657,7 @@ func (s *Store) AddModel(ref string, req AddModelRequest) (*AddModelResult, erro
 				if req.Z != nil {
 					z = *req.Z
 				}
-				fresh := newObject{name: name, m: it.Mesh, parts: it.Parts, l: L.Then(mesh.Translate(0, 0, z-float64(bb.Min[2])))}
+				fresh := newObject{name: name, m: it.Mesh, own: own, boxed: boxed, l: L.Then(mesh.Translate(0, 0, z-float64(bb.Min[2])))}
 				if full != nil {
 					if rest = append(rest, fresh); len(rest) > maxPacked {
 						return refuse(0)
@@ -665,6 +706,11 @@ func (s *Store) AddModel(ref string, req AddModelRequest) (*AddModelResult, erro
 					return err
 				}
 				auto = append(auto, fresh)
+			}
+		}
+		if req.Filament == 0 {
+			if text := h.rolesBehind(items, owns, ov); text != "" {
+				res.Warnings = append(res.Warnings, text)
 			}
 		}
 		if full == nil {
@@ -721,7 +767,7 @@ func (s *Store) AddModel(ref string, req AddModelRequest) (*AddModelResult, erro
 			}
 			had := len(on)
 			on = append(on, rest...)
-			spots, placed, work := h.packNew(plate, on, had, ov, req.Rotation == [3]float64{} && !req.KeepRotation, left/(len(plates)-i), outlines)
+			spots, placed, work := h.packNew(plate, on, had, req.Rotation == [3]float64{} && !req.KeepRotation, left/(len(plates)-i), outlines)
 			left -= work
 			if !slices.Contains(placed[min(had, len(placed)):], true) {
 				continue
@@ -778,7 +824,8 @@ func (s *Store) AddModel(ref string, req AddModelRequest) (*AddModelResult, erro
 type newObject struct {
 	name  string
 	m     *mesh.Mesh
-	parts []mesh.NamedMesh // the bodies of m, when it has several
+	own   carried
+	boxed bool // it takes the room of its whole box
 	l     mesh.Matrix
 	id    int
 	plate int
@@ -790,7 +837,7 @@ const maxPacked = 20_000
 // packNew packs new objects by outline on a plate, around the ones that were
 // there before: the first must of them, and as many of the others as it can. It
 // also returns the work that took.
-func (h *handle) packNew(plate int, on []newObject, must int, ov map[string]string, mayTurn bool, limit int, outlines *shapes) ([]spot, []bool, int) {
+func (h *handle) packNew(plate int, on []newObject, must int, mayTurn bool, limit int, outlines *shapes) ([]spot, []bool, int) {
 	fresh := map[int]bool{}
 	for _, a := range on {
 		fresh[a.id] = true // 0 for the ones without an id, which no object has
@@ -802,7 +849,7 @@ func (h *handle) packNew(plate int, on []newObject, must int, ov map[string]stri
 	pk.limit, pk.shapes = limit, outlines
 	parts := make([]part, len(on))
 	for i, a := range on {
-		parts[i] = part{a.m, linear(a.l), h.needsBox(nil, ov)}
+		parts[i] = part{a.m, linear(a.l), a.boxed}
 	}
 	spots, placed := pk.packMost(parts, must, mayTurn)
 	return spots, placed, pk.work
@@ -1172,15 +1219,22 @@ func (s *Store) AddModifier(ref string, req ModifierRequest) (*ModifierResult, e
 	return res, err
 }
 
-// pickObjects keeps the objects of a model file that the request names.
-func pickObjects(items []mesh.Placed, names []string, path string) ([]mesh.Placed, error) {
+// pickObjects keeps the objects of a model file that the request names, and
+// those of them that cannot be added.
+func pickObjects(file modelFile, names []string, path string) (out []fileObject, left []leftObject, err error) {
 	if !strings.EqualFold(filepath.Ext(path), ".3mf") {
-		return nil, invalidf("objects picks objects out of a .3mf file; leave it out for an STL, OBJ or STEP file", "%q holds a single model, objects does not apply", path)
+		return nil, nil, invalidf("objects picks objects out of a .3mf file; leave it out for an STL, OBJ or STEP file", "%q holds a single model, objects does not apply", path)
 	}
-	var out []mesh.Placed
 	for _, want := range names {
 		found := false
-		for _, it := range items {
+		var asked []leftObject
+		for _, l := range file.left {
+			if strings.EqualFold(strings.TrimSpace(l.name), strings.TrimSpace(want)) {
+				asked = append(asked, l)
+			}
+		}
+		left = append(left, asked...)
+		for _, it := range file.objects {
 			if strings.EqualFold(strings.TrimSpace(it.Name), strings.TrimSpace(want)) {
 				out = append(out, it)
 				found = true
@@ -1188,13 +1242,17 @@ func pickObjects(items []mesh.Placed, names []string, path string) ([]mesh.Place
 		}
 		if !found {
 			var have []string
-			for _, it := range items {
+			for _, it := range file.objects {
 				have = append(have, it.Name)
 			}
-			return nil, invalidf("the file holds: "+strings.Join(have, "; "), "the 3MF has no object named %q", want)
+			hint := "the file holds: " + strings.Join(have, "; ")
+			for _, l := range asked {
+				hint += ". " + l.why
+			}
+			return nil, nil, invalidf(hint, "the 3MF has no object named %q", want)
 		}
 	}
-	return out, nil
+	return out, left, nil
 }
 
 // RemovePartResult reports a removed part.

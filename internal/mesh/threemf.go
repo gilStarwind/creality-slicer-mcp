@@ -189,18 +189,6 @@ type Placed struct {
 	// plate relative ones: the origin of the plate the item sits on in a slicer
 	// project (zero for other files).
 	Origin [2]float64
-	// Skipped names the parts of a slicer project object that were not taken:
-	// modifiers, negative parts, support blockers and enforcers (see add_model).
-	Skipped []string
-	// Parts are the bodies Mesh is made of, in the same coordinates, when they
-	// must stay separate parts of one object (a STEP file); empty otherwise.
-	Parts []NamedMesh
-}
-
-// NamedMesh is one part of a Placed.
-type NamedMesh struct {
-	Name string
-	Mesh *Mesh
 }
 
 // Read3MF reads every build item of a 3MF as one flattened mesh: components
@@ -225,13 +213,10 @@ func Read3MF(path string) ([]Placed, error) {
 			return m, nil
 		}
 		f := files[name]
-		if f != nil && f.UncompressedSize64 > uint64(maxFileBytes) {
-			return nil, fmt.Errorf("%w: %s inflates to %d bytes", ErrTooLarge, name, f.UncompressedSize64)
-		}
 		if f == nil {
 			return nil, fmt.Errorf("3MF: model file %q is not in the package", name)
 		}
-		rc, err := f.Open()
+		rc, err := OpenMember(f)
 		if err != nil {
 			return nil, err
 		}
