@@ -34,19 +34,19 @@ var forbiddenFlags73 = []string{
 func (d *v73) BuildSliceArgs(r SliceRequest) ([]string, error) {
 	switch {
 	case len(r.Inputs) != 1:
-		return nil, invalid("7.3 slices exactly one project 3MF, got %d input(s)", len(r.Inputs))
+		return nil, invalid("the command line slices exactly one project 3MF, got %d input(s)", len(r.Inputs))
 	case !strings.EqualFold(pathExt(r.Inputs[0]), ".3mf"):
-		return nil, invalid("7.3 slices a project 3MF; %q is not a .3mf file", r.Inputs[0])
+		return nil, invalid("the command line slices a project 3MF; %q is not a .3mf file", r.Inputs[0])
 	case r.Arrange != nil || r.Orient != nil:
-		return nil, invalid("the 7.3 command line has no arrange or orient; place the objects in the project first")
+		return nil, invalid("the command line has no arrange or orient; place the objects in the project first")
 	case len(r.Settings) > 0 || len(r.Filaments) > 0 || len(r.FilamentIDs) > 0:
-		return nil, invalid("preset files and filament ids belong to the STL route, which 7.3 does not use for projects")
+		return nil, invalid("preset files and filament ids belong to the STL route, which is not used for projects")
 	case r.Plate < 0:
 		return nil, invalid("plate must be 0 (all) or a plate number, got %d", r.Plate)
 	case strings.TrimSpace(r.OutputDir) == "":
 		return nil, invalid("output directory is required")
 	case strings.TrimSpace(r.DataDir) == "":
-		return nil, invalid("7.3 needs a data folder of its own (--datadir); the Runner supplies it")
+		return nil, invalid("this version needs a data folder of its own (--datadir); the Runner supplies it")
 	}
 	debug := r.DebugLevel
 	if debug == 0 {
@@ -103,7 +103,7 @@ func (*v73) checkArgs(args []string) error { return checkArgs73(args) }
 
 func checkArgs73(args []string) error {
 	if len(args) == 0 || args[0] != "--cli" {
-		return invalid("the 7.3 command line must start with --cli; without it the slicer opens its window")
+		return invalid("the command line must start with --cli; without it the slicer opens its window")
 	}
 	hasSlice, hasData := false, false
 	for _, a := range args[1:] {

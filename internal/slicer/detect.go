@@ -69,7 +69,7 @@ type Install struct {
 	ProfileVersion        string
 	ProfileRoot           string
 
-	Dialect   string // "v72" for 7.2.*, "" otherwise
+	Dialect   string // "v72" for 7.2.*, "v73" for 7.3.*, "v80" for 8.0.*, "" otherwise
 	Supported bool
 
 	// GUIRunning is a snapshot taken when Detect ran: some CrealityPrint.exe
@@ -233,7 +233,7 @@ func Detect(ctx context.Context, opts Options) (Install, error) {
 	for i := range cands {
 		cands[i].resolveVersion(p)
 	}
-	// The highest supported version wins (7.2 and 7.3 side by side pick 7.3);
+	// The highest supported version wins (7.3 and 8.0 side by side pick 8.0);
 	// when none is supported the highest overall is reported with its reason.
 	sort.SliceStable(cands, func(a, b int) bool {
 		sa, sb := dialectFor(cands[a].version) != "", dialectFor(cands[b].version) != ""
@@ -274,7 +274,7 @@ func Detect(ctx context.Context, opts Options) (Install, error) {
 		in.Supported = true
 	} else {
 		in.ReasonCode = ReasonUnsupportedVersion
-		in.Reason = fmt.Sprintf("version %s is not supported yet; supported: 7.2.x and 7.3.x", displayVersion(in.Version))
+		in.Reason = fmt.Sprintf("version %s is not supported yet; supported: 7.2.x, 7.3.x and 8.0.x", displayVersion(in.Version))
 	}
 	if p.Processes != nil {
 		if pids, err := p.Processes.PIDsByName(p.names().GUIProcess); err == nil && len(pids) > 0 {
@@ -626,14 +626,17 @@ func dialectFor(version string) string {
 		return "v72"
 	case major == 7 && minor == 3:
 		return "v73"
+	case major == 8 && minor == 0:
+		return "v80"
 	}
 	return ""
 }
 
 // appDataVersion is the version folder the application keeps its data in under
-// %APPDATA%\Creality\Creality Print: 7.2 still uses "7.0", 7.3 uses "7.3".
+// %APPDATA%\Creality\Creality Print: 7.2 still uses "7.0", later
+// versions use their own "<major>.<minor>" (7.3, 8.0).
 func appDataVersion(major, minor int) string {
-	if major == 7 && minor >= 3 {
+	if major > 7 || (major == 7 && minor >= 3) {
 		return strconv.Itoa(major) + "." + strconv.Itoa(minor)
 	}
 	return strconv.Itoa(major) + ".0"

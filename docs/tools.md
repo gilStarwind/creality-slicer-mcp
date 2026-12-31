@@ -13,7 +13,7 @@ Conventions shared by the tools:
 - Presets are the flattened result: everything a preset inherits is applied, so a value is what the app would use.
 - Replies start with a YAML front matter block of named fields and continue with a Markdown body. A failure is an error reply with a `code` (`not_found`, `invalid_input`, `conflict`, `unavailable`, `slicer_error`, `internal_error`), a message and a hint that names the next call. An argument error (an unknown argument, a wrong type) lists the tool's valid argument names in its hint, the required ones marked. Paths in error texts are written as they are, in backticks. A refused change of a key Creality's presets lock says to pass `allow_locked` true to override the lock.
 - Paths are absolute paths on this computer.
-- Settings and presets come from the installed Creality Print (its bundled profiles and its setting descriptions). Without it the setting names and defaults of the shipped catalog (version 7.2.1) still work, but presets, K2 defaults and descriptions are unavailable, and the tools say so. With Creality Print 7.3 installed the 7.3.0 catalog is used instead.
+- Settings and presets come from the installed Creality Print (its bundled profiles and its setting descriptions). Without it the setting names and defaults of the shipped catalog (version 7.2.1) still work, but presets, K2 defaults and descriptions are unavailable, and the tools say so. With Creality Print 7.3 or 8.0 installed the 7.3.0 or 8.0.0 catalog is used instead, and an unsupported version gets the newest catalog that is not newer than it.
 
 - [Status and guidance](#status-and-guidance)
 - [Settings](#settings)
@@ -278,7 +278,7 @@ Removing a plate with objects is refused. Locking sets the plate's lock flag, wh
 
 ### `open_in_app`
 
-Open a project in Creality Print, in a new window. It starts the installed app on one file and nothing else: no option is passed, no running window is contacted, and no window is ever closed, signalled or replaced. The app takes a while to start; the user closes the new window when done, and windows that were already open are untouched. It needs a supported install (7.2 or 7.3) and is refused with `unavailable` otherwise.
+Open a project in Creality Print, in a new window. It starts the installed app on one file and nothing else: no option is passed, no running window is contacted, and no window is ever closed, signalled or replaced. The app takes a while to start; the user closes the new window when done, and windows that were already open are untouched. It needs a supported install (7.2, 7.3 or 8.0) and is refused with `unavailable` otherwise.
 
 - `project` (string, required).
 - `plate` (integer, optional, from 1, default 1).
@@ -303,7 +303,7 @@ Delete a project's folder from the store, with the G-code of its slices. Exporte
 
 ## Slicing
 
-Slicing runs the installed Creality Print (7.2 or 7.3, 7.3 preferred and needing nothing extra from the user; other versions give an `unavailable` error) and writes G-code into the project folder. The tools never print: the reply carries what the `creality-k2-mcp` server needs.
+Slicing runs the installed Creality Print (7.2, 7.3 or 8.0; 8.0 and 7.3 preferred and needing nothing extra from the user; other versions give an `unavailable` error) and writes G-code into the project folder. The tools never print: the reply carries what the `creality-k2-mcp` server needs.
 
 ### `slice_project`
 

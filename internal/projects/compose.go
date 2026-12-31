@@ -1,6 +1,7 @@
 package projects
 
 import (
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -24,7 +25,9 @@ var excludedKeys = map[string]bool{
 }
 
 // extraKeys are the settings the app writes into a project that belong to no
-// preset type: project, plate and internal settings with catalog defaults.
+// preset type: project, plate and internal settings with catalog defaults. One
+// that a version gives to a preset type (dont_slow_down_outer_wall is a filament
+// setting since 8.0) is handled as a preset setting there.
 var extraKeys = []string{
 	"bbl_calib_mark_logo", "dont_slow_down_outer_wall", "first_layer_print_sequence",
 	"has_scarf_joint_seam", "infill_combination_max_layer_height", "other_layers_print_sequence",
@@ -41,6 +44,12 @@ var metaKeys = map[string]bool{
 // diffExcluded are preset owned settings the project sets on its own and that
 // therefore never count as a change against the preset.
 var diffExcluded = map[string]bool{"curr_bed_type": true}
+
+// slotTableKeys are filament settings that are a table, not one value per slot:
+// a table with any entry, even a blank one, switches the app (since 8.0) to
+// typed nozzle settings, and it then refuses a project without a complete
+// nozzle mapping. They stay empty unless a filament preset sets them.
+var slotTableKeys = map[string]bool{"filament_nozzle_types": true}
 
 type slotKind int
 
@@ -138,10 +147,23 @@ func (in *composeInput) filamentElem(o *catalog.Option, i int) string {
 	return elems[0]
 }
 
+// filamentSets reports whether any filament preset gives the setting a value.
+func (in *composeInput) filamentSets(key string) bool {
+	for _, f := range in.Filaments {
+		if raw, ok := f.Values[key]; ok && strings.Join(valElems(presetVal(raw)), "") != "" {
+			return true
+		}
+	}
+	return false
+}
+
 // baseValue is the value a setting has straight from the presets (and the
 // catalog defaults), before any project change.
 func (in *composeInput) baseValue(o *catalog.Option) val {
 	if optionSlot(o) == slotFilament {
+		if slotTableKeys[o.Key] && !in.filamentSets(o.Key) {
+			return defaultValue(o)
+		}
 		if !o.IsVector {
 			if in.n() == 0 {
 				return defaultValue(o)
@@ -190,7 +212,7 @@ func compose(in composeInput) (*composed, error) {
 		cfg.Set(o.Key, in.baseValue(o))
 	}
 	for _, k := range extraKeys {
-		if o, ok := in.Cat.Get(k); ok {
+		if o, ok := in.Cat.Get(k); ok && !isPresetOption(o) {
 			cfg.Set(k, defaultValue(o))
 		}
 	}
@@ -344,6 +366,20 @@ func (in *composeInput) drift() []string {
 	return unknown
 }
 
+// widenSingle gives every slot the one value of a setting that an older version
+// kept once per project and this one keeps per filament: the app applies the
+// single value to every filament. Other settings are returned as they are.
+func widenSingle(key string, elems []string, slots int) []string {
+	if len(elems) != 1 || !slices.Contains(extraKeys, key) {
+		return elems
+	}
+	out := make([]string, max(slots, 1))
+	for i := range out {
+		out[i] = elems[0]
+	}
+	return out
+}
+
 // slotDiffs lists, per slot, the settings whose value in cfg differs from what
 // the preset gives: process first, then one entry per filament slot, then the
 // printer, the layout of different_settings_to_system.
@@ -369,9 +405,15 @@ func slotDiffs(cfg *threemf.Config, in composeInput) [][]string {
 			}
 		case slotFilament:
 			elems := valElems(cur)
+			if slotTableKeys[o.Key] && len(elems) == 0 && !in.filamentSets(o.Key) {
+				continue // no table on either side
+			}
 			slots := n
 			if !o.IsVector {
 				slots = min(n, 1) // one value for the whole project: compared with the first slot
+			}
+			if o.IsVector {
+				elems = widenSingle(o.Key, elems, slots)
 			}
 			for i := 0; i < slots; i++ {
 				if i >= len(elems) || elems[i] != in.filamentElem(o, i) {

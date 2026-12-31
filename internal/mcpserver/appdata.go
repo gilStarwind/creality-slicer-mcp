@@ -150,7 +150,7 @@ func (s *Server) launch(ctx context.Context, project string, plate int, mode str
 	if !install.Found || !install.Supported || install.Exe == "" {
 		reason := install.Reason
 		if reason == "" {
-			reason = "no supported Creality Print (7.2 or 7.3) was found"
+			reason = "no supported Creality Print (7.2, 7.3 or 8.0) was found"
 		}
 		return launched{}, failFromError(unavailableError("open the app", errors.New(reason)))
 	}

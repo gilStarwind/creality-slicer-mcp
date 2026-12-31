@@ -259,7 +259,7 @@ func (s *Store) Slice(ref string, opts SliceOptions) (*SliceOutcome, error) {
 		if reason == "" {
 			reason = "Creality Print was not found"
 		}
-		return nil, errf(CodeUnavailable, "install Creality Print 7.2 or 7.3; the other tools still work", "slicing is not available: %s", reason)
+		return nil, errf(CodeUnavailable, "install Creality Print 7.2, 7.3 or 8.0; the other tools still work", "slicing is not available: %s", reason)
 	}
 	over, err := s.overrideStrings(opts.Overrides, false)
 	if err != nil {

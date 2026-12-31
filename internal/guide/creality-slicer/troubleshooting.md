@@ -1,6 +1,6 @@
 # Troubleshooting
 
-Creality Print 7.2 or 7.3. A failed slice comes back as a `slicer_error` (or `unavailable` when the install is unusable) with the exit code name, its meaning, a hint and the app's own output. Start from that text: a failed slice shows the last lines of the app's log and the path of the full log file, so read the tail before asking for more.
+Creality Print 7.2, 7.3 or 8.0. A failed slice comes back as a `slicer_error` (or `unavailable` when the install is unusable) with the exit code name, its meaning, a hint and the app's own output. Start from that text: a failed slice shows the last lines of the app's log and the path of the full log file, so read the tail before asking for more.
 
 ## Exit codes you may meet
 
@@ -29,7 +29,7 @@ An exit code of 3221225477 (or -1073741819) is a native crash of the app, an acc
 
 ## Unsupported install
 
-get_slicer_status says `supported` false when the installed app is neither 7.2 nor 7.3. Settings search, presets and guides still work; slicing does not until a supported version is installed.
+get_slicer_status says `supported` false when the installed app is not 7.2, 7.3 or 8.0. Settings search, presets and guides still work; slicing does not until a supported version is installed.
 
 ## Common mistakes
 

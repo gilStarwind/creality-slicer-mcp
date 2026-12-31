@@ -124,9 +124,9 @@ func (b *realBackend) Status(ctx context.Context, refresh bool) (appui.Status, e
 	case !in.Supported:
 		reason := in.Reason
 		if reason == "" {
-			reason = "only versions 7.2 and 7.3 are supported"
+			reason = "only versions 7.2, 7.3 and 8.0 are supported"
 		}
-		st.Problems = append(st.Problems, fmt.Sprintf("This version cannot slice (%s). Install Creality Print 7.3 or 7.2.", strings.TrimRight(reason, ".")))
+		st.Problems = append(st.Problems, fmt.Sprintf("This version cannot slice (%s). Install Creality Print 8.0, 7.3 or 7.2.", strings.TrimRight(reason, ".")))
 	}
 	if len(info.Drift) > 0 {
 		shown := info.Drift[:min(len(info.Drift), maxProblemKeys)]

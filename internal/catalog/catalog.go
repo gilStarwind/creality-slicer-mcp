@@ -310,6 +310,27 @@ func Load(version string) (*Catalog, error) {
 	return c, nil
 }
 
+// LoadNearest is Load for reading settings on any install: a version without a
+// catalog of its own major.minor gets the newest embedded one that is not newer
+// than it, so an application newer than this build is described by the latest
+// catalog. It fails for a version older than every catalog.
+func LoadNearest(version string) (*Catalog, error) {
+	c, err := Load(version)
+	if err == nil {
+		return c, nil
+	}
+	nearest := ""
+	for _, v := range Versions() {
+		if !versionLess(version, v) {
+			nearest = v
+		}
+	}
+	if nearest == "" {
+		return nil, err
+	}
+	return Load(nearest)
+}
+
 // FromJSON builds a catalog from slim JSON (used by Load and by tests).
 func FromJSON(data []byte) (*Catalog, error) {
 	var f file

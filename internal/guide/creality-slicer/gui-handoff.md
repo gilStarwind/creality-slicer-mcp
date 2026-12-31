@@ -1,6 +1,6 @@
 # Work that needs the Creality Print window
 
-Creality Print 7.2 or 7.3. Some jobs exist only in the app. Do not promise them through this server; hand the project to the user and bring it back.
+Creality Print 7.2, 7.3 or 8.0. Some jobs exist only in the app. Do not promise them through this server; hand the project to the user and bring it back.
 
 ## What only the app does
 

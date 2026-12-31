@@ -10,7 +10,7 @@ Filament slots are numbered from 1 in the project tools (slot 1 is tool T0 in th
 
 You ask: "Slice C:\Models\bracket.stl for my K2 in PLA, strong enough for a shelf."
 
-1. `get_slicer_status` with `{}`. The reply says whether Creality Print was found (7.3 preferred, 7.2 works), the version, the projects folder and how many settings have a description. Anything not supported is said here, before any work.
+1. `get_slicer_status` with `{}`. The reply says whether Creality Print was found (8.0 or 7.3 preferred, 7.2 works), the version, the projects folder and how many settings have a description. Anything not supported is said here, before any work.
 2. `get_guide` with `{"topic": "start"}` when the assistant wants the workflow with the calls.
 3. `create_project` with
 

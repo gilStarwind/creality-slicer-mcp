@@ -38,7 +38,7 @@ type SliceRequest struct {
 	Plate  int      // 0 = all plates, n = plate n (1-based)
 	// Plates, when it has entries, lists the plates to slice and replaces Plate:
 	// the Runner starts the slicer once for each, in order (a project with an
-	// empty plate cannot be sliced with plate 0, the 7.3 command line fails -50).
+	// empty plate cannot be sliced with plate 0, the command line fails -50 since 7.3).
 	Plates          []int
 	OutputDir       string   // absolute, must exist; plate_N.gcode files land here. The Runner slices in a work folder inside it and swaps the plate files in only on success
 	LogFile         string   // absolute, in an existing folder: the slicer own --logfile ("" = none)
@@ -76,10 +76,12 @@ type Dialect interface {
 	ClassifyExit(res ExecResult, stderr string) Outcome
 }
 
-// NewDialect returns the dialect called name ("v72" or "v73"). lookup validates
+// NewDialect returns the dialect called name ("v72", "v73" or "v80"). lookup validates
 // override keys; nil means "no overrides allowed".
 func NewDialect(name string, lookup OverrideLookup) (Dialect, error) {
 	switch name {
+	case "v80":
+		return &v80{v73{v72{lookup: lookup}}}, nil
 	case "v73":
 		return &v73{v72{lookup: lookup}}, nil
 	case "v72":
@@ -307,7 +309,7 @@ func boolValue(v string) (string, error) {
 // flag, or a forbidden flag.
 func CheckArgs(args []string) error {
 	if len(args) > 0 && args[0] == "--cli" {
-		return checkArgs73(args) // the 7.3 command line
+		return checkArgs73(args) // the command line since 7.3
 	}
 	hasSlice := false
 	for _, a := range args {

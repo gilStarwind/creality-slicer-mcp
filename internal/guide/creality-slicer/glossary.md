@@ -1,6 +1,6 @@
 # Glossary
 
-One line per term, grouped; every line starts with the term in bold. Facts are for Creality Print 7.2 or 7.3.
+One line per term, grouped; every line starts with the term in bold. Facts are for Creality Print 7.2, 7.3 or 8.0.
 
 ## This server
 

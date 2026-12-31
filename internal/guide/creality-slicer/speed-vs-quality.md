@@ -1,6 +1,6 @@
 # Speed versus quality
 
-Creality Print 7.2 or 7.3 on the K2 family. You trade time against detail and strength; the presets already pick sensible points.
+Creality Print 7.2, 7.3 or 8.0 on the K2 family. You trade time against detail and strength; the presets already pick sensible points.
 
 ## The quick way: pick another process preset
 

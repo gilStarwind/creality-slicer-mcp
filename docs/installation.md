@@ -4,7 +4,7 @@
 
 ## Requirements
 
-- Windows, or an Apple silicon Mac, with Creality Print 7.2.x or 7.3.x installed (7.3 preferred; it needs nothing extra from you) on the computer that runs the server. Slicing needs it. macOS support is new and experimental, and Intel Macs are not supported (Creality's macOS build is Apple silicon only); on Linux the server installs and answers, but reports that it cannot slice. Other Creality Print versions are reported as unsupported and slicing is disabled (settings, presets and guides still work).
+- Windows, or an Apple silicon Mac, with Creality Print 7.2.x, 7.3.x or 8.0.x installed (8.0 or 7.3 preferred; they need nothing extra from you) on the computer that runs the server. Slicing needs it. macOS support is new and experimental, and Intel Macs are not supported (Creality's macOS build is Apple silicon only); on Linux the server installs and answers, but reports that it cannot slice. Other Creality Print versions are reported as unsupported and slicing is disabled (settings, presets and guides still work).
 - An AI client that speaks MCP: Claude Desktop, Claude Code, Cursor, VS Code, Windsurf, Zed, Codex CLI, Gemini CLI and others the wizard detects.
 - Nothing else. `creality-slicer-mcp` is a single binary; it needs no Python, uv or pip.
 
@@ -119,7 +119,7 @@ Changes nothing that stays (the data folder check creates and removes one tempor
 | AI clients | Which clients are registered, including edited entries and entries that run another copy. |
 | Settings | The environment settings; a bad `CREALITY_SLICER_MCP_CMD`, `TRANSPORT` or `ADDR` is a failure because the server will not start. |
 | Data folder | Whether `~/.creality-slicer-mcp` can be written. |
-| Creality Print | Version, build and dialect of the install found; a warning "slicing disabled" when it is missing or neither 7.2.x nor 7.3.x. |
+| Creality Print | Version, build and dialect of the install found; a warning "slicing disabled" when it is missing or not 7.2.x, 7.3.x or 8.0.x. |
 | Creality Print data | Whether the app's own data folder can be read. |
 | Profiles | How many process and filament presets the installed bundle has for `Creality K2 0.4 nozzle`. |
 | Setting descriptions | How many settings have a description from the app's message catalogs. |

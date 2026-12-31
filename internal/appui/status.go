@@ -66,7 +66,7 @@ func (m *Model) statusLines() []string {
 	case !st.Supported:
 		reason := st.Reason
 		if reason == "" {
-			reason = "only versions 7.2 and 7.3 are supported"
+			reason = "only versions 7.2, 7.3 and 8.0 are supported"
 		}
 		row("Creality Print", fmt.Sprintf("%s%s, not supported: %s", st.Version, build, AppText(reason)), RoleFail)
 	default:

@@ -90,8 +90,9 @@ creality_vendor_policy, cli_flags, nocli, tooltip_hash`.
 ## Embedded versions
 
 `internal/catalog/data/` holds one slim file per supported major.minor:
-`catalog-7.2.1.json` (622 options, source tag `v7.2.1`) and
-`catalog-7.3.0.json` (684 options, `v7.3.0`). Regenerate a file with the `-slim`
+`catalog-7.2.1.json` (622 options, source tag `v7.2.1`),
+`catalog-7.3.0.json` (684 options, `v7.3.0`) and
+`catalog-8.0.0.json` (728 options, `v8.0.0`). Regenerate a file with the `-slim`
 command above and the matching `-ref`. To support a new minor version, generate
 its file, add it to `TestVersionsAndLoadByMajorMinor` in `internal/catalog`, and
 run the tests; they check every embedded file for tooltip text, SLA options and

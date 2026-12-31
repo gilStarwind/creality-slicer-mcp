@@ -5,6 +5,7 @@ package main
 
 import (
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -20,6 +21,8 @@ type KeyList struct {
 	File  string
 	Line  int
 	Items []KeyItem
+	// Unresolved holds the array elements (name[N]) in the list whose array is unknown.
+	Unresolved []string
 }
 
 func (l *KeyList) Has(key string) bool {
@@ -50,7 +53,11 @@ var (
 	reKeyListAsg  = regexp.MustCompile(`(?s)^(m_\w+_keys)\s*=\s*\{(.*)\}$`)
 )
 
-func parseKeyLists(ct *CText, root *Node) map[string]*KeyList {
+var reArrayItem = regexp.MustCompile(`\b(\w+)\s*\[\s*(\d+)\s*\]`)
+
+// parseKeyLists reads the key lists of a file. arrays resolves the entries that
+// are an element of a string array instead of a literal.
+func parseKeyLists(ct *CText, root *Node, arrays map[string][]string) map[string]*KeyList {
 	out := map[string]*KeyList{}
 	var visit func(n *Node)
 	visit = func(n *Node) {
@@ -76,7 +83,16 @@ func parseKeyLists(ct *CText, root *Node) map[string]*KeyList {
 				line := ct.lineAt(c.Off + lit.Off)
 				kl.Items = append(kl.Items, KeyItem{Key: lit.Val, Line: line, Cond: ct.condAt(line), Section: sectionComment(ct, c.Line, line)})
 			}
-			_ = body
+			for _, m := range reArrayItem.FindAllStringSubmatchIndex(body, -1) {
+				arr, idx := body[m[2]:m[3]], body[m[4]:m[5]]
+				i, err := strconv.Atoi(idx)
+				if vals := arrays[arr]; err != nil || i >= len(vals) {
+					kl.Unresolved = append(kl.Unresolved, body[m[0]:m[1]])
+				} else {
+					line := ct.lineAt(c.Off + strings.Index(c.Text, body) + m[0])
+					kl.Items = append(kl.Items, KeyItem{Key: vals[i], Line: line, Cond: ct.condAt(line), Section: sectionComment(ct, c.Line, line)})
+				}
+			}
 			out[name] = kl
 		}
 	}
