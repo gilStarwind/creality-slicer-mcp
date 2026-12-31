@@ -11,6 +11,7 @@ import (
 )
 
 func (s *Server) registerHistoryTools() {
+	addTool(s.mcpServer, "check_project", inputSchema[checkInput](nil), s.checkProject)
 	addTool(s.mcpServer, "duplicate_project", inputSchema[duplicateInput](nil), s.duplicateProject)
 	addTool(s.mcpServer, "undo_change", withRange(inputSchema[undoInput](map[string]string{"list": "false", "include_screenshot": "true"}), 1, 1e6, "revision"), s.undoChange)
 }

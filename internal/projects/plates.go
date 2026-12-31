@@ -371,6 +371,7 @@ func (s *Store) SetLayerActions(ref string, plate int, actions []LayerAction) (*
 			return ""
 		}
 		hasToolChange := false
+		tops, top := h.layerTops(plate), h.plateTop(plate)
 		var items []threemf.GCodeItem
 		for i, a := range actions {
 			typ, ok := actionTypes[a.Kind]
@@ -382,7 +383,7 @@ func (s *Store) SetLayerActions(ref string, plate int, actions []LayerAction) (*
 			case a.Layer > 0 && a.Z > 0:
 				return invalidf("give layer or z, not both", "action %d has both a layer and a z", i+1)
 			case a.Layer > 0:
-				if z, err = layerToZ(cfg, a.Layer); err != nil {
+				if z, err = h.layerZ(tops, top, a.Layer); err != nil {
 					return errf(CodeInternal, "", "%v", err)
 				}
 			case a.Z > 0:
@@ -447,14 +448,22 @@ func (s *Store) SetLayerActions(ref string, plate int, actions []LayerAction) (*
 // LayerActions lists the custom actions of a plate.
 func (h *handle) layerActions(plate int) []ActionInfo {
 	var out []ActionInfo
+	var tops []float64
+	items := h.p.CustomGCodes(plate).Items
+	if len(items) > 0 {
+		tops = h.layerTops(plate)
+	}
 	names := map[int]string{}
 	for k, v := range actionTypes {
 		names[v] = k
 	}
-	for _, it := range h.p.CustomGCodes(plate).Items {
+	for _, it := range items {
 		a := ActionInfo{Z: it.TopZ, Kind: names[it.Type], Filament: it.Extruder, Colour: it.Color, GCode: firstNonEmpty(it.GCode, it.Extra)}
 		if h.p.Settings != nil {
 			a.Layer = zToLayer(h.p.Settings, it.TopZ)
+			if i := layerAt(tops, it.TopZ); i < len(tops) {
+				a.Layer = i + 1
+			}
 		}
 		out = append(out, a)
 	}

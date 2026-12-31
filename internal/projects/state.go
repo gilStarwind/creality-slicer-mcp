@@ -109,7 +109,10 @@ type ObjectInfo struct {
 
 // Warning is something the agent should know about a project.
 type Warning struct {
-	Code    string
+	Code string
+	// Plate is the plate it is about, 0 when it is about the project or names
+	// its plates itself.
+	Plate   int
 	Message string
 }
 
@@ -155,6 +158,8 @@ type Info struct {
 type meshEntry struct {
 	mesh *mesh.Mesh
 	err  error
+	// bounds are the boxes of the mesh under a rotation and scale.
+	bounds map[mesh.Matrix]mesh.BBox
 }
 
 // cfg returns the project settings or an error for a project without them.
@@ -269,7 +274,7 @@ func (h *handle) objectMesh(o *threemf.Object) (*mesh.Mesh, error) {
 	if err == nil && len(merged.Triangles) == 0 {
 		err = fmt.Errorf("object %q has no geometry", o.Name)
 	}
-	h.meshes[o.ID] = &meshEntry{merged, err}
+	h.meshes[o.ID] = &meshEntry{mesh: merged, err: err}
 	return merged, err
 }
 
@@ -458,18 +463,19 @@ func layerProfileText(object string) string {
 // warnings lists what is wrong or worth knowing about a project.
 func (h *handle) warnings(in *Info, geo geometry) []Warning {
 	var w []Warning
-	add := func(code, format string, a ...any) { w = append(w, Warning{code, fmt.Sprintf(format, a...)}) }
+	addAt := func(plate int, code, format string, a ...any) {
+		w = append(w, Warning{Code: code, Plate: plate, Message: fmt.Sprintf(format, a...)})
+	}
+	add := func(code, format string, a ...any) { addAt(0, code, format, a...) }
 	for _, o := range in.Objects {
 		if o.LayerHeightProfile {
 			add("layer_height_profile", "%s", layerProfileText(o.Name))
 		}
-		if o.Outside {
-			add("outside_bed", "object %q (id %d) is not fully inside the printable area of plate %d", o.Name, o.ID, o.Plate)
-		}
 		if o.Filament > len(in.Filaments) {
-			add("missing_filament", "object %q uses filament %d but the project has %d filament(s)", o.Name, o.Filament, len(in.Filaments))
+			addAt(o.Plate, "missing_filament", "object %q uses filament %d but the project has %d filament(s)", o.Name, o.Filament, len(in.Filaments))
 		}
 	}
+	w = append(w, h.checkPlates(in, geo)...)
 	// Printing by object: the clearance rules of the slicer (-63), and the crash
 	// of 7.2.2 on several filaments printed by layer (D2, D3).
 	for _, pl := range in.Plates {
@@ -478,10 +484,10 @@ func (h *handle) warnings(in *Info, geo geometry) []Warning {
 			for _, x := range is {
 				parts = append(parts, x.text())
 			}
-			add("sequence_clearance", "plate %d is printed by object and will fail with -63: %s. slice_project with arrange true packs the plate with the needed clearance", pl.Index, strings.Join(parts, "; "))
+			addAt(pl.Index, "sequence_clearance", "plate %d is printed by object and will fail with -63: %s. slice_project with arrange true packs the plate with the needed clearance", pl.Index, strings.Join(parts, "; "))
 		}
 		if h.s.cfg.Install.Dialect == "v72" && h.plateSequence(pl.Index) != "by object" && h.plateFilamentCount(pl.Index) >= 2 {
-			add("v72_by_layer_crash", "plate %d uses %d filaments and prints by layer: Creality Print 7.2.2 crashes on that; update to 7.3 or set print_sequence to by object for this plate", pl.Index, h.plateFilamentCount(pl.Index))
+			addAt(pl.Index, "v72_by_layer_crash", "plate %d uses %d filaments and prints by layer: Creality Print 7.2.2 crashes on that; update to 7.3 or set print_sequence to by object for this plate", pl.Index, h.plateFilamentCount(pl.Index))
 		}
 	}
 	if h.s.cfg.Install.Dialect == "v72" && len(in.Objects) == 0 && len(in.Filaments) >= 2 && h.plateSequence(1) != "by object" {
@@ -498,7 +504,7 @@ func (h *handle) warnings(in *Info, geo geometry) []Warning {
 			}
 			// One object whose filament changes are layer actions: by object does
 			// not apply, fewer changes or a smaller flush do.
-			oneObject := h.p.Plate(pl.Index) != nil && len(h.p.Plate(pl.Index).Instances) == 1
+			oneObject := h.printedCount(pl.Index) == 1
 			actions := h.layerFilamentChanges(pl.Index) > 0
 			switch {
 			case oneObject && actions && len(in.Filaments) >= 2:
@@ -522,7 +528,7 @@ func (h *handle) warnings(in *Info, geo geometry) []Warning {
 	for _, o := range in.Objects {
 		for i, r := range o.HeightRanges {
 			if r.Settings["layer_height"] == "" {
-				add("range_no_layer_height", "height range %d of object %q sets no layer_height: the slicer crashes on it; set_height_ranges rewrites the ranges with one", i+1, o.Name)
+				addAt(o.Plate, "range_no_layer_height", "height range %d of object %q sets no layer_height: the slicer crashes on it; set_height_ranges rewrites the ranges with one", i+1, o.Name)
 			}
 		}
 	}
@@ -531,7 +537,11 @@ func (h *handle) warnings(in *Info, geo geometry) []Warning {
 	// the printer preset's own procedure (the K2's lifts, moves and purge around
 	// the T command) is missing, for layer filament changes and for the changes
 	// between objects alike.
-	if h.p.Settings != nil && len(in.Filaments) >= 2 && strings.TrimSpace(h.p.Settings.String("change_filament_gcode")) == "" {
+	changes := false
+	for _, pl := range in.Plates {
+		changes = changes || len(h.usedFilaments(pl)) >= 2
+	}
+	if h.p.Settings != nil && changes && strings.TrimSpace(h.p.Settings.String("change_filament_gcode")) == "" {
 		add("change_filament_gcode_empty", "change_filament_gcode is empty and the project uses %d filaments: every filament change is written as a bare T command, without the printer preset's own change procedure (on the K2 that macro does the lift, the move and the purge around the change), so changes may fail or print badly; set it again with update_settings (get_preset shows the printer preset's value)", len(in.Filaments))
 	}
 	// Printing by object: GCode.cpp writes the layer actions (Model's
@@ -539,7 +549,7 @@ func (h *handle) warnings(in *Info, geo geometry) []Warning {
 	// assigns them per object ("We don't allow switching of extruders per layer by
 	// Model::custom_gcode_per_print_z in sequential mode"): none is written.
 	for _, pl := range in.Plates {
-		if len(pl.Actions) == 0 || pl.Objects < 2 || h.plateSequence(pl.Index) != "by object" {
+		if len(pl.Actions) == 0 || h.printedCount(pl.Index) < 2 || h.plateSequence(pl.Index) != "by object" {
 			continue
 		}
 		kinds := map[string]bool{}
@@ -550,29 +560,27 @@ func (h *handle) warnings(in *Info, geo geometry) []Warning {
 				list = append(list, k)
 			}
 		}
-		add("layer_actions_by_object", "plate %d prints by object with several objects, and Creality Print writes none of its layer actions in that mode (they are emitted only when printing by layer; a plate with one object takes the normal path and keeps them): the %s action(s) of this plate do nothing, pauses, custom G-code, templates and tool changes alike; print the plate by layer (print_sequence by layer) or remove the actions", pl.Index, strings.Join(list, ", "))
+		addAt(pl.Index, "layer_actions_by_object", "plate %d prints by object with several objects, and Creality Print writes none of its layer actions in that mode (they are emitted only when printing by layer; a plate with one object takes the normal path and keeps them): the %s action(s) of this plate do nothing, pauses, custom G-code, templates and tool changes alike; print the plate by layer (print_sequence by layer) or remove the actions", pl.Index, strings.Join(list, ", "))
 	}
 	// K2: tool changes, pauses and custom G-code are honoured; a colour change
 	// writes nothing because the printer preset has no colour change G-code).
 	for _, pl := range in.Plates {
 		top := 0.0
-		for _, o := range in.Objects {
-			if o.Plate == pl.Index && o.Position[2]+o.Size[2] > top {
-				top = o.Position[2] + o.Size[2]
-			}
+		if len(pl.Actions) > 0 {
+			top = h.plateTop(pl.Index)
 		}
 		for _, a := range pl.Actions {
 			if top > 0 && a.Z > top+1e-6 {
-				add("action_above_model", "the %s at layer %d (z %.2f mm) on plate %d is above the top of its objects (%.2f mm) and does nothing", strings.ReplaceAll(a.Kind, "_", " "), a.Layer, a.Z, pl.Index, top)
+				addAt(pl.Index, "action_above_model", "the %s at layer %d (z %.2f mm) on plate %d is above the top of its objects (%.2f mm) and does nothing", strings.ReplaceAll(a.Kind, "_", " "), a.Layer, a.Z, pl.Index, top)
 			}
 			if a.Kind == ActionTemplate && h.p.Settings != nil && strings.TrimSpace(h.p.Settings.String("template_custom_gcode")) == "" {
-				add("template_gcode_empty", "the template action at layer %d on plate %d writes nothing: template_custom_gcode is empty; set it with update_settings", a.Layer, pl.Index)
+				addAt(pl.Index, "template_gcode_empty", "the template action at layer %d on plate %d writes nothing: template_custom_gcode is empty; set it with update_settings", a.Layer, pl.Index)
 			}
 			if a.Kind == ActionPause && h.p.Settings != nil && strings.TrimSpace(h.p.Settings.String("machine_pause_gcode")) == "" {
-				add("pause_gcode_empty", "the pause at layer %d on plate %d writes only the ;PAUSE_PRINT marker: machine_pause_gcode is empty, so the printer will not pause; set it with update_settings (the printer preset's own value is PAUSE on the K2)", a.Layer, pl.Index)
+				addAt(pl.Index, "pause_gcode_empty", "the pause at layer %d on plate %d writes only the ;PAUSE_PRINT marker: machine_pause_gcode is empty, so the printer will not pause; set it with update_settings (the printer preset's own value is PAUSE on the K2)", a.Layer, pl.Index)
 			}
 			if a.Kind == ActionColorChange {
-				add("color_change_no_gcode", "the colour change at layer %d on plate %d writes nothing: Creality Print 7.2, 7.3 and 8.0 never write colour change G-code (the emitter is disabled), only tool changes; call set_layer_actions again with the same actions to store it as a filament (tool) change", a.Layer, pl.Index)
+				addAt(pl.Index, "color_change_no_gcode", "the colour change at layer %d on plate %d writes nothing: Creality Print 7.2, 7.3 and 8.0 never write colour change G-code (the emitter is disabled), only tool changes; call set_layer_actions again with the same actions to store it as a filament (tool) change", a.Layer, pl.Index)
 			}
 		}
 	}
@@ -601,7 +609,7 @@ func (h *handle) warnings(in *Info, geo geometry) []Warning {
 		if painted {
 			here += " and painted colours"
 		}
-		add("layer_tool_change_ignored", "the tool changes at layer(s) %s on plate %d have no effect: Creality Print applies layer filament changes only when every object on the plate prints with one filament (here: %s); put the objects that change filament on their own plate, or give them all the same filament", strings.Join(layers, ", "), pl.Index, here)
+		addAt(pl.Index, "layer_tool_change_ignored", "the tool changes at layer(s) %s on plate %d have no effect: Creality Print applies layer filament changes only when every object on the plate prints with one filament (here: %s); put the objects that change filament on their own plate, or give them all the same filament", strings.Join(layers, ", "), pl.Index, here)
 	}
 	if in.LastSlice != nil && in.LastSlice.Stale {
 		add("stale_slice", "plate(s) %s changed after they were sliced (the project is at revision %d): slice them again", intList(in.LastSlice.StalePlates), in.Revision)

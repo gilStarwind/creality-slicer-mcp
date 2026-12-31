@@ -89,7 +89,7 @@ var toolAnnotations = map[string]toolAnnotation{
 	"get_slicer_status": annReadOnly, "get_guide": annReadOnly,
 	"search_settings": annReadOnly, "describe_setting": annReadOnly, "browse_settings": annReadOnly,
 	"list_presets": annReadOnly, "get_preset": annReadOnly,
-	"create_project": annAdditive, "open_project": annChanging, "list_projects": annReadOnly, "get_project": annReadOnly, "get_view": annReadOnly,
+	"create_project": annAdditive, "open_project": annChanging, "list_projects": annReadOnly, "get_project": annReadOnly, "check_project": annReadOnly, "get_view": annReadOnly,
 	"add_model": annAdditive, "update_object": annChanging, "group_objects": annChanging, "remove_object": annChanging, "remove_part": annChanging,
 	"update_settings": annChanging, "set_presets": annChanging, "add_modifier": annAdditive,
 	"set_height_ranges": annChanging, "set_layer_actions": annChanging, "manage_plates": annChanging,
@@ -364,6 +364,9 @@ Returns the part list (name, filament), the warnings and a screenshot.`,
 	"duplicate_project": {
 		Description: `Copy a project under a new id, with its objects, settings, presets and spool links, so you can try something without touching the original. The copy starts without slices, G-code or earlier versions. For one or two settings, compare_slices shows the difference without a copy.`,
 		Params:      map[string]string{"name": "name of the copy, not yet used by another project (default: the project's name with copy added)"},
+	},
+	"check_project": {
+		Description: `Check a project before slicing, without slicing or changing it. Lists the problems Creality Print would refuse or get wrong: objects off the bed, above it or running into each other, a prime tower in the way, objects too close or too tall to print one by one, materials that cannot be mixed, a bed type a filament does not support, layers thicker than the nozzle, and pauses, filament changes or custom G-code that do nothing. Also names an action that is not at the top of a layer and where it really happens. ready is true when nothing has to be fixed. It does not judge overhangs or thin walls.`,
 	},
 	"undo_change": {
 		Description: `Undo the last change to a project: settings, presets, objects, plates, layer actions, an arrange, or open_project with into. Call it again to step further back, or pass a revision to go back to that version; the next undo then continues from there. list true shows the kept versions and what made each one, and changes nothing. The version that is replaced is kept too, so an undo can be taken back. The newest 20 versions are kept, fewer when they are large; changes made before this server kept versions cannot be undone, and neither can delete_project. G-code is not brought back: slice again.`,

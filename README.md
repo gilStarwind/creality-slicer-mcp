@@ -28,6 +28,7 @@ It is a single self-contained binary.
 - "Make the screw's markings white: join the marking parts to the screw and give them filament 2."
 - "Check the sliced plate: does any thin tine start printing in mid-air?"
 - "Would 0.16 mm layers take much longer than 0.20? Compare them."
+- "Check my project before we slice it."
 - "Undo that last change." / "Make a copy of this project so I can experiment."
 - "Slice it, then upload it to the printer and start the print."
 

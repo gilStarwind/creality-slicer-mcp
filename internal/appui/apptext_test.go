@@ -155,6 +155,35 @@ func TestAppTextNamesNoTool(t *testing.T) {
 	}
 }
 
+// A warning whose only sentence names a tool would be shown as an empty line.
+func TestAppTextKeepsEveryWarning(t *testing.T) {
+	warning := regexp.MustCompile(`\badd(?:At\([^"]*|\()"[a-z0-9_]+", ("(?:[^"\\]|\\.)*")`)
+	n := 0
+	for _, file := range []string{"../projects/check.go", "../projects/state.go"} {
+		src, err := os.ReadFile(filepath.FromSlash(file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range warning.FindAllStringSubmatch(string(src), -1) {
+			text, err := strconv.Unquote(m[1])
+			if err != nil {
+				t.Fatal(err)
+			}
+			n++
+			// The advice that comes in at the end of a format names a tool too.
+			if strings.HasSuffix(text, ", %s") || strings.HasSuffix(text, "; %s") {
+				text = strings.TrimSuffix(text, "%s") + "move it, or call slice_project with arrange true"
+			}
+			if len(AppText(text)) < 20 && len(text) >= 20 {
+				t.Errorf("the app shows %q of %q", AppText(text), text)
+			}
+		}
+	}
+	if n < 20 {
+		t.Errorf("only %d warnings found", n)
+	}
+}
+
 func TestAppTextWording(t *testing.T) {
 	for _, c := range []struct{ in, want string }{
 		{"plain text", "plain text"},

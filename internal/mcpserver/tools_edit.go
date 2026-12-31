@@ -717,8 +717,11 @@ func (s *Server) setLayerActions(ctx context.Context, _ *mcp.CallToolRequest, in
 	// Nothing is refused for these: the warnings say what would not work.
 	var ws []string
 	for _, w := range res.Warnings {
+		if w.Plate != 0 && w.Plate != plate {
+			continue
+		}
 		switch w.Code {
-		case "layer_tool_change_ignored", "action_above_model", "color_change_no_gcode":
+		case "layer_tool_change_ignored", "action_above_model", "color_change_no_gcode", "action_between_layers", "action_lost":
 			ws = append(ws, w.Message)
 		}
 	}

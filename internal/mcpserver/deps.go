@@ -105,6 +105,7 @@ type ProjectStore interface {
 	Duplicate(ref, name string) (*projects.Info, error)
 	Undo(ref string, revision int) (*projects.UndoResult, error)
 	History(ref string) (*projects.History, error)
+	Check(ref string) (*projects.CheckResult, error)
 	Slice(ref string, opts projects.SliceOptions) (*projects.SliceOutcome, error)
 	Compare(ref string, req projects.CompareRequest) (*projects.CompareOutcome, error)
 	SliceStatus(ref string) (*projects.SliceStatus, error)
