@@ -1,6 +1,6 @@
 # Several plates in one project
 
-Creality Print 7.2 or 7.3. A project can hold many plates, each a separate print of up to a bed's worth of objects. The K2 bed is a 260 mm square. Positions in every tool are relative to the plate the object is on: x and y run from the plate's own corner, the same on every plate (moving an object to another plate keeps its position); the prime tower position is plate-relative too.
+Creality Print 7.2, 7.3 or 8.0. A project can hold many plates, each a separate print of up to a bed's worth of objects. The K2 bed is a 260 mm square. Positions in every tool are relative to the plate the object is on: x and y run from the plate's own corner, the same on every plate (moving an object to another plate keeps its position); the prime tower position is plate-relative too.
 
 ## Add and arrange
 

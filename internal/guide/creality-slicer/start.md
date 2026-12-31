@@ -1,6 +1,6 @@
 # Start: from a model to G-code
 
-The shortest safe path for a Creality K2 or K2 Combo with the installed Creality Print (7.2 or 7.3; 7.3 is preferred and needs nothing extra from you or the user). Every step is one tool call.
+The shortest safe path for a Creality K2 or K2 Combo with the installed Creality Print (7.2, 7.3 or 8.0; 8.0 and 7.3 are preferred and need nothing extra from you or the user). Every step is one tool call.
 
 ## 1. Check the installation
 

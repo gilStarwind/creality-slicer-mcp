@@ -141,6 +141,7 @@ func generate(repo, ref, outPath, slimPath string) error {
 	b.EnumMaps = parseEnumMaps(cfgCt, cfgTree)
 	dp := newDefParser(cfgCt, b.EnumMaps)
 	dp.consts = src.Constants([]*CText{cfgCt, hppCt})
+	dp.arrays = stringArrays(cfgCt, hppCt)
 	dp.walkDefs(cfgTree)
 	b.Defs = dp
 
@@ -150,7 +151,7 @@ func generate(repo, ref, outPath, slimPath string) error {
 		ct   *CText
 		tree *Node
 	}{{presetCt, presetTree}, {bundleCt, bundleTree}, {cfgCt, cfgTree}, {tabCt, tabTree}} {
-		for name, kl := range parseKeyLists(pair.ct, pair.tree) {
+		for name, kl := range parseKeyLists(pair.ct, pair.tree, dp.arrays) {
 			b.Lists[name] = kl
 		}
 	}

@@ -565,7 +565,7 @@ func (h *handle) warnings(in *Info, geo geometry) []Warning {
 				add("pause_gcode_empty", "the pause at layer %d on plate %d writes only the ;PAUSE_PRINT marker: machine_pause_gcode is empty, so the printer will not pause; set it with update_settings (the printer preset's own value is PAUSE on the K2)", a.Layer, pl.Index)
 			}
 			if a.Kind == ActionColorChange {
-				add("color_change_no_gcode", "the colour change at layer %d on plate %d writes nothing: Creality Print 7.2 and 7.3 never write colour change G-code (the emitter is disabled), only tool changes; call set_layer_actions again with the same actions to store it as a filament (tool) change", a.Layer, pl.Index)
+				add("color_change_no_gcode", "the colour change at layer %d on plate %d writes nothing: Creality Print 7.2, 7.3 and 8.0 never write colour change G-code (the emitter is disabled), only tool changes; call set_layer_actions again with the same actions to store it as a filament (tool) change", a.Layer, pl.Index)
 			}
 		}
 	}
@@ -605,6 +605,9 @@ func (h *handle) warnings(in *Info, geo geometry) []Warning {
 	if pin, err := h.presets(); err == nil {
 		if m := pin.Printer.String("printer_model"); m != "" && !strings.EqualFold(m, K2Model) {
 			add("other_printer", "the printer %q is not a %s: only the K2 Combo is tested", pin.Printer.Name, K2Model)
+		}
+		if len(valElems(presetVal(pin.Printer.Values["printer_nozzle_types"]))) > 0 {
+			add("typed_nozzles", "the printer %q has a separate set of values per nozzle type, which these tools do not write: Creality Print 8.0 refuses the project (exit code -6); slice for this printer in the app", pin.Printer.Name)
 		}
 		if ok, _ := profiles.Compatible(pin.Printer, pin.Process); !ok {
 			add("incompatible_presets", "the process preset %q is not compatible with the printer %q", pin.Process.Name, pin.Printer.Name)

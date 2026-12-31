@@ -53,6 +53,7 @@ type gctx struct {
 	lists    map[string][]string
 	loop     map[string]string
 	strs     map[string]string
+	optVars  map[string]string // variable -> key of the get_option it holds
 	conds    []string
 	fn       string
 	depth    int
@@ -105,6 +106,8 @@ var (
 	reCreateW   = regexp.MustCompile(`(?s)^create_line_with_widget\s*\(\s*\w+(?:\.get\(\))?\s*,\s*(.+?)\s*,`)
 	reAppendOL  = regexp.MustCompile(`(?s)^(append_option_line|append_override_line|append_single_option_line)\s*\(\s*\w+\s*,\s*(.*)\)$`)
 	reStrFmt    = regexp.MustCompile(`(?s)^(?:const\s+)?wxString\s*&?\s*(\w+)\s*=\s*wxString::Format\s*\(\s*"([^"]*)"`)
+	// a page name chosen at run time: the per extruder form names the page
+	reStrFmtSel = regexp.MustCompile(`(?s)^(?:const\s+)?wxString\s*&?\s*(\w+)\s*=\s*\w+\s*\?.*:\s*wxString::Format\s*\(\s*"([^"]*)"`)
 	reFuncCall  = regexp.MustCompile(`^(?:auto\s+\w+\s*=\s*)?(add_filament_overrides_page|build_unregular_pages|build_kinematics_page)\s*\(`)
 )
 
@@ -155,6 +158,9 @@ func (g *GuiParser) keyFrom(arg string, c *gctx) (string, bool) {
 	if arg == "option" && c.lastOpt != "" {
 		return c.lastOpt, true
 	}
+	if key, ok := c.optVars[arg]; ok {
+		return key, true
+	}
 	return g.evalStr(arg, c)
 }
 
@@ -165,7 +171,7 @@ func (g *GuiParser) runTab(name, scope, fn string) *GuiTab {
 		return nil
 	}
 	tab := &GuiTab{Name: name, Scope: scope, Function: fn}
-	c := &gctx{tab: tab, lists: map[string][]string{}, loop: map[string]string{}, strs: map[string]string{}, fn: fn}
+	c := &gctx{tab: tab, lists: map[string][]string{}, loop: map[string]string{}, strs: map[string]string{}, optVars: map[string]string{}, fn: fn}
 	g.runNodes(body.Children, c)
 	g.flushLine(c)
 	g.tabs = append(g.tabs, tab)
@@ -333,6 +339,10 @@ func (g *GuiParser) runStmt(text string, line int, macro string, c *gctx) {
 		c.strs[m[1]] = strings.ReplaceAll(m[2], "%d", "<n>")
 		return
 	}
+	if m := reStrFmtSel.FindStringSubmatch(text); m != nil {
+		c.strs[m[1]] = strings.ReplaceAll(m[2], "%d", "<n>")
+		return
+	}
 	if m := reAppendSO.FindStringSubmatch(text); m != nil {
 		args := splitTop(m[2], ',')
 		if len(args) == 0 {
@@ -349,6 +359,7 @@ func (g *GuiParser) runStmt(text string, line int, macro string, c *gctx) {
 		args := splitTop(m[3], ',')
 		if key, ok := g.keyFrom(args[0], c); ok {
 			c.lastOpt = key
+			c.optVars[m[1]] = key
 		} else {
 			g.warn(line, "get_option with unresolved key %q", oneLine(args[0]))
 		}

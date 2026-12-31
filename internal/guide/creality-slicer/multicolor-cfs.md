@@ -1,6 +1,6 @@
 # Multi-colour and the CFS
 
-For the K2 Combo with Creality Print 7.2 or 7.3. The CFS holds four spools; the slicer decides which project filament prints where, and the printer decides which slot supplies it.
+For the K2 Combo with Creality Print 7.2, 7.3 or 8.0. The CFS holds four spools; the slicer decides which project filament prints where, and the printer decides which slot supplies it.
 
 ## How it fits together
 

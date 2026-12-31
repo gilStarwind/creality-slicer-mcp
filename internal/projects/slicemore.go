@@ -540,7 +540,7 @@ func showAny(v any) string {
 
 // appRuleWhy names the automatic switches of the slicer itself that make the
 // settings of a slice differ from the process preset, from the source of
-// Creality Print (checked in v7.2.1 and v7.3.0):
+// Creality Print (checked in v7.2.1 and v7.3.0; the same rules in v8.0.0):
 //
 //   - enable_prime_tower goes off when the plate uses one filament or is
 //     printed by object with more than one object, unless the timelapse is

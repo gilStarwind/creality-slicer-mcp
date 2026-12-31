@@ -72,7 +72,7 @@ func NewDeps() Deps {
 			return profiles.Open(r)
 		},
 		LoadCatalog: func(version string) (*catalog.Catalog, error) {
-			if c, err := catalog.Load(version); err == nil {
+			if c, err := catalog.LoadNearest(version); err == nil {
 				return c, nil
 			}
 			return catalog.Load(catalogVersion)

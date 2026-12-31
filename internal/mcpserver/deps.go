@@ -156,11 +156,11 @@ func (d Deps) withDefaults(cfg Config) Deps {
 		d.Install = slicer.NewDetector(slicer.Options{Cmd: cfg.Settings.Cmd})
 	}
 	if d.Catalog == nil {
-		// The catalog of the installed version family (7.3 has its own); an install
-		// that is not found or has no catalog of its own gets the default one.
+		// The catalog of the installed version family (each has its own); an install
+		// newer than all of them gets the newest; one that is not found, the default.
 		d.Catalog = func() (*catalog.Catalog, error) {
 			if in, err := d.Install.Get(context.Background()); err == nil && in.Version != "" {
-				if c, err := catalog.Load(in.Version); err == nil {
+				if c, err := catalog.LoadNearest(in.Version); err == nil {
 					return c, nil
 				}
 			}

@@ -225,6 +225,19 @@ func (s *Store) SetPresets(ref string, req PresetsRequest) (*PresetsResult, erro
 					}
 				}
 			}
+			// A single value from an older version is no listed change: compare it here.
+			if i >= 1 && i <= oldN {
+				for _, k := range extraKeys {
+					o, ok := s.cfg.Catalog.Get(k)
+					if !ok || !isPresetOption(o) || optionSlot(o) != slotFilament || !o.IsVector {
+						continue
+					}
+					v, ok := cfg.Get(k)
+					if elems := widenSingle(k, valElems(v), oldN); ok && len(elems) >= i && elems[i-1] != old.filamentElem(o, i-1) {
+						set[k] = true
+					}
+				}
+			}
 			return set
 		}
 		cat := s.cfg.Catalog
@@ -245,7 +258,7 @@ func (s *Store) SetPresets(ref string, req PresetsRequest) (*PresetsResult, erro
 				if kind == slotFilament && o.IsVector {
 					nv, _ := ncfg.Get(k)
 					items := valElems(nv)
-					oe := valElems(ov)
+					oe := widenSingle(k, valElems(ov), oldN)
 					if slot < len(items) && slot < len(oe) {
 						items[slot] = oe[slot]
 						ncfg.SetList(k, items...)
@@ -262,6 +275,9 @@ func (s *Store) SetPresets(ref string, req PresetsRequest) (*PresetsResult, erro
 		apply(diffAt(oldN+1), slotPrinter, 0)
 		// Keep the project only settings.
 		for _, k := range extraKeys {
+			if o, known := cat.Get(k); known && isPresetOption(o) {
+				continue
+			}
 			if v, ok := cfg.Get(k); ok {
 				ncfg.Set(k, v)
 			}

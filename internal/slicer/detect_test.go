@@ -430,7 +430,7 @@ func TestDetectPicksHighestSupportedAndListsOthers(t *testing.T) {
 	n2 := m2.install("Creality Print 7.4", "7.4.0", "7.4.0.9", true)
 	in, _ = Detect(context.Background(), Options{Platform: m2.platform()})
 	if in.Dir != n2 || in.Supported || in.Dialect != "" || in.ReasonCode != ReasonUnsupportedVersion ||
-		in.Reason != "version 7.4.0 is not supported yet; supported: 7.2.x and 7.3.x" {
+		in.Reason != "version 7.4.0 is not supported yet; supported: 7.2.x, 7.3.x and 8.0.x" {
 		t.Fatalf("%+v", in)
 	}
 }
@@ -534,5 +534,31 @@ func TestPlatformCandidatesAndDataDirFor(t *testing.T) {
 	}
 	if in.ProfileVersionInstall != "26.08.29.19" {
 		t.Fatalf("profile version from bundle resources = %q", in.ProfileVersionInstall)
+	}
+}
+
+// 7.3 and 8.0 side by side: 8.0 wins with its own dialect and data folder. A
+// later 8.x is not assumed to work.
+func TestDetect80(t *testing.T) {
+	m, _ := realLike(t)
+	m.install("Creality Print 7.3", "7.3.0", "7.3.0.6149", true)
+	dir80 := m.install("Creality Print 8.0", "8.0.0", "8.0.0.7721", true)
+	m.addFile(filepath.Join(m.env["APPDATA"], "Creality", "Creality Print", "8.0", "system", "Creality.json"), `{"version":"26.12.30.01"}`)
+	in, _ := Detect(context.Background(), Options{Platform: m.platform()})
+	if in.Dir != dir80 || in.Version != "8.0.0" || in.Build != "7721" || in.Dialect != "v80" || !in.Supported || filepath.Base(in.DataDir) != "8.0" {
+		t.Fatalf("%+v", in)
+	}
+	if len(in.Others) != 2 {
+		t.Errorf("others %v", in.Others)
+	}
+	for v, want := range map[string]string{"7.2.2": "v72", "7.3.4": "v73", "8.0.3": "v80", "8.1.0": "", "9.0.0": "", "7.4.0": ""} {
+		if got := dialectFor(v); got != want {
+			t.Errorf("dialectFor(%s) = %q, want %q", v, got, want)
+		}
+	}
+	for v, want := range map[[2]int]string{{7, 2}: "7.0", {7, 3}: "7.3", {8, 0}: "8.0", {8, 1}: "8.1"} {
+		if got := appDataVersion(v[0], v[1]); got != want {
+			t.Errorf("appDataVersion(%v) = %q, want %q", v, got, want)
+		}
 	}
 }

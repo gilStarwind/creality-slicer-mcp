@@ -136,7 +136,8 @@ type DefParser struct {
 	genNote     map[string]int // generated-option counters
 	dupKeys     []string
 	lambdaCalls int
-	consts      map[string]float64 // numeric constants from directly included headers
+	consts      map[string]float64  // numeric constants from directly included headers
+	arrays      map[string][]string // string arrays from directly included headers
 }
 
 func newDefParser(ct *CText, maps map[string]*EnumMap) *DefParser {
@@ -275,8 +276,46 @@ func srcStringProp(o *Opt, name string) (string, bool) {
 	return "", false
 }
 
+var reArrayDecl = regexp.MustCompile(`\bconst\s+char\s*\*\s*(?:const\s+)?(\w+)\s*\[\s*\]\s*=\s*\{([^{}]*)\}`)
+
+// stringArrays reads the arrays of string literals the files declare.
+func stringArrays(files ...*CText) map[string][]string {
+	res := map[string][]string{}
+	for _, ct := range files {
+		for _, m := range reArrayDecl.FindAllStringSubmatch(string(ct.Buf), -1) {
+			var vals []string
+			for _, l := range stringLiterals(m[2]) {
+				vals = append(vals, l.Val)
+			}
+			res[m[1]] = vals
+		}
+	}
+	return res
+}
+
+// stringArray finds a string array by name, a local one before one from a header.
+func (p *DefParser) stringArray(name string, e *denv) ([]string, bool) {
+	if v, ok := e.lists[name]; ok {
+		return v, true
+	}
+	v, ok := p.arrays[name]
+	return v, ok
+}
+
 func (p *DefParser) lookupString(id string, e *denv) (string, bool) {
 	id = strings.TrimSpace(id)
+	if m := reIndexed.FindStringSubmatch(id); m != nil {
+		vals, ok := p.stringArray(m[1], e)
+		at := m[2]
+		if v, isVar := e.loop[at]; isVar {
+			at = v
+		}
+		i, err := strconv.Atoi(at)
+		if !ok || err != nil || i < 0 || i >= len(vals) {
+			return "", false
+		}
+		return vals[i], true
+	}
 	if v, ok := e.loop[id]; ok {
 		return v, true
 	}
@@ -409,7 +448,7 @@ func parseBool(s string) (bool, bool) {
 // ---- walking ---------------------------------------------------------------
 
 var (
-	reAdd        = regexp.MustCompile(`(?s)^(?:auto\s+(\w+)\s*=\s*)?(\w+)\s*=\s*this\s*->\s*(add|add_nullable)\s*\((.*)\)$`)
+	reAdd        = regexp.MustCompile(`(?s)^(?:auto\s+(\w+)\s*=\s*)?(?:auto\s*\*\s*)?(\w+)\s*=\s*this\s*->\s*(add|add_nullable)\s*\((.*)\)$`)
 	reSetProp    = regexp.MustCompile(`(?s)^(\w+)\s*->\s*(\w+)\s*=\s*(.*)$`)
 	reListOp     = regexp.MustCompile(`(?s)^(\w+)\s*->\s*(enum_values|enum_labels|aliases)\s*\.\s*(push_back|emplace_back)\s*\((.*)\)$`)
 	reSetDef     = regexp.MustCompile(`(?s)^(\w+)\s*->\s*set_default_value\s*\((.*)\)$`)
@@ -419,6 +458,9 @@ var (
 	reAppendEnum = regexp.MustCompile(`(?s)^append\(\s*(\w+)\s*->\s*(enum_values|enum_labels)\s*,\s*(\w+)\s*->\s*(?:enum_values|enum_labels)\s*\)$`)
 	reInitEnum   = regexp.MustCompile(`(?s)^init_extruder_enum\s*\((.*)\)$`)
 	reStrcmp     = regexp.MustCompile(`strcmp\(\s*(\w+)\s*,\s*"([^"]*)"\s*\)\s*==\s*0`)
+	reIndexFor   = regexp.MustCompile(`(?s)^(?:std::)?size_t\s+(\w+)\s*=\s*0\s*;\s*(\w+)\s*<\s*std::size\s*\(\s*(\w+)\s*\)\s*;\s*\+\+\s*(\w+)$`)
+	reStrArray   = regexp.MustCompile(`(?s)^(?:(?:static|inline|constexpr)\s+)*const\s+char\s*\*\s*(?:const\s+)?(\w+)\s*\[\s*\]\s*=\s*(\{.*\})$`)
+	reIndexed    = regexp.MustCompile(`^(\w+)\s*\[\s*(\w+)\s*\]$`)
 	reAxesDecl   = regexp.MustCompile(`(?s)^std::vector<AxisDefault>\s+axes\s*(\{.*\})$`)
 )
 
@@ -436,7 +478,11 @@ func (p *DefParser) walkDefs(root *Node) {
 					continue
 				}
 				env := &denv{class: class, fn: fn, tech: tech, ptrs: map[string]*Opt{}, strs: map[string]string{}, nums: map[string]float64{}, loop: map[string]string{}, lists: map[string][]string{}}
-				p.runNodes(c.Children, env)
+				if fn == ctorFn {
+					p.runCtor(c.Children, env)
+				} else {
+					p.runNodes(c.Children, env)
+				}
 				continue
 			}
 			visit(c)
@@ -445,12 +491,43 @@ func (p *DefParser) walkDefs(root *Node) {
 	visit(root)
 }
 
+// ctorFn is the constructor that calls the init functions. Since 8.0 it also
+// defines options itself, in an index loop over an array of keys.
+const ctorFn = "PrintConfigDef::PrintConfigDef"
+
+// runCtor runs the parts of the constructor that define options: the string
+// arrays and the loops with an add(). The rest is calls of the init functions,
+// which are walked on their own, and bookkeeping.
+func (p *DefParser) runCtor(nodes []*Node, e *denv) {
+	for _, n := range nodes {
+		switch {
+		case n.Kind == nStmt && reStrArray.MatchString(strings.TrimSpace(n.Text)):
+			p.runStmt(n.Text, n.Line, e)
+		case n.Kind == nBlock && definesOptions(n):
+			p.runBlock(n, e)
+		case n.Kind == nStmt && strings.Contains(n.Text, "this->add"):
+			p.runStmt(n.Text, n.Line, e)
+		}
+	}
+}
+
+func definesOptions(n *Node) bool {
+	for _, c := range n.Children {
+		if strings.Contains(c.Text, "this->add") || definesOptions(c) {
+			return true
+		}
+	}
+	return false
+}
+
 var reCtor = regexp.MustCompile(`^(\w+ConfigDef)::(\w+)\s*\(\s*\)$`)
 
 // defFuncInfo recognizes the function headers that build ConfigDefs.
 func defFuncInfo(h string) (class, fn, tech string, ok bool) {
 	h = strings.TrimSpace(h)
 	switch {
+	case strings.HasSuffix(h, "PrintConfigDef::PrintConfigDef()"):
+		return "print", ctorFn, "FFF", true
 	case strings.HasSuffix(h, "PrintConfigDef::init_common_params()"):
 		return "print", "PrintConfigDef::init_common_params", "any", true
 	case strings.HasSuffix(h, "PrintConfigDef::init_fff_params()"):
@@ -552,6 +629,19 @@ func (p *DefParser) runFor(h string, body []*Node, line int, e *denv) {
 	m := reFor.FindStringSubmatch(h)
 	if m == nil {
 		p.warn(line, "unparsed for header: %s", oneLine(h))
+		return
+	}
+	if ix := reIndexFor.FindStringSubmatch(strings.TrimSpace(m[1])); ix != nil && ix[1] == ix[2] && ix[1] == ix[4] {
+		vals, ok := p.stringArray(ix[3], e)
+		if !ok {
+			p.warn(line, "index loop over unknown array %s", ix[3])
+			return
+		}
+		for i := range vals {
+			e.loop[ix[1]] = strconv.Itoa(i)
+			p.runNodes(body, e)
+		}
+		delete(e.loop, ix[1])
 		return
 	}
 	r := reRange.FindStringSubmatch(strings.TrimSpace(m[1]))
@@ -696,6 +786,14 @@ func (p *DefParser) runStmt(text string, line int, e *denv) {
 			p.setProp(o, m[2], m[3], e, line)
 			return
 		}
+	}
+	if m := reStrArray.FindStringSubmatch(text); m != nil {
+		var vals []string
+		for _, l := range stringLiterals(m[2]) {
+			vals = append(vals, l.Val)
+		}
+		e.lists[m[1]] = vals
+		return
 	}
 	if reAxesDecl.MatchString(text) {
 		e.axes = parseAxes(text)
@@ -985,6 +1083,8 @@ func (p *DefParser) setProp(o *Opt, name, val string, e *denv, line int) {
 		o.Multiline, _ = parseBool(val)
 	case "full_width":
 		o.FullWidth, _ = parseBool(val)
+	case "default_when_missing_from_project":
+		// only tells the app how to read an old project
 	case "nullable":
 		o.Nullable, _ = parseBool(val)
 	case "gui_type":

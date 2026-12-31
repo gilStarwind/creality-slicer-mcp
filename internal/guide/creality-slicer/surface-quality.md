@@ -1,6 +1,6 @@
 # Surface quality
 
-Creality Print 7.2 or 7.3. What decides how a print looks, roughly in order of effect.
+Creality Print 7.2, 7.3 or 8.0. What decides how a print looks, roughly in order of effect.
 
 ## Layer height
 

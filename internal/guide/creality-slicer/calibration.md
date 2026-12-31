@@ -1,6 +1,6 @@
 # Calibration
 
-Creality Print 7.2 or 7.3 and the K2. This server cannot generate calibration models or run calibration prints in this version: they are app and printer features. What it can do is apply the numbers you get.
+Creality Print 7.2, 7.3 or 8.0 and the K2. This server cannot generate calibration models or run calibration prints in this version: they are app and printer features. What it can do is apply the numbers you get.
 
 ## What the app offers
 

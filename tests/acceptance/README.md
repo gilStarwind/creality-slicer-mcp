@@ -9,7 +9,7 @@ A separate read-only check of a real printer, `printer_readonly.py`, lives next 
 ## Prerequisites
 
 - The installed product binary (default `~/.creality-slicer-mcp/bin/creality-slicer-mcp`, with `.exe` appended on Windows; override with `CSS_BIN` or `--bin`).
-- Creality Print 7.2 or 7.3 installed on this computer.
+- Creality Print 7.2, 7.3 or 8.0 installed on this computer.
 - `python3` (3.8 or newer); standard library only.
 - The K2 Plus presets (`Creality K2 Plus 0.4 nozzle`, `0.6`, `0.8`). The family name is `--printer-family` (default `Creality K2 Plus`); presets must be called `<family> <nozzle> nozzle`, and the error says which family was required. The baseline bed-size check (350) applies to the default family only; the size scenarios read the bed side and printable height from the G-code header (`printable_area`, `printable_height`) of a one-cube probe slice and scale their cases from it (edge cube at side-20, prism at height-10, oversize at about 8/7 of the side), so another family needs no code change. The CFS scenarios assume the catalog ids of Hyper ABS (`03001`) and Generic PLA (`00001`); pass `--abs-catalog ID` and `--pla-catalog ID` for a family that carries other ids. Filament presets are discovered with `list_presets`, never hardcoded. Printer, process and system filament presets are hard prerequisites: when one is not found the scenario is an ERROR (harness error) and the run exits 2. Only optional things (a user preset, a missing optional tool, v72 crash notes) are SKIPPED.
 
@@ -31,7 +31,7 @@ python3 tests/acceptance/run.py --only abs-pla
 python3 tests/acceptance/run.py                     # everything (long: it really slices)
 ```
 
-`python3 tests/acceptance/run.py --selftest` checks the script's own argument plumbing, cleanup logic, per-tool temperature check, signal shield and the client's child cleanup with a fake client (it only spawns a harmless local stub that it stops itself). The Creality Print dialect (v72 or v73) is printed at the start; on 7.2 the scenarios with two or more filaments printed by layer are SKIPPED (the documented `v72_by_layer_crash`).
+`python3 tests/acceptance/run.py --selftest` checks the script's own argument plumbing, cleanup logic, per-tool temperature check, signal shield and the client's child cleanup with a fake client (it only spawns a harmless local stub that it stops itself). The Creality Print dialect (v72, v73 or v80) is printed at the start; on 7.2 the scenarios with two or more filaments printed by layer are SKIPPED (the documented `v72_by_layer_crash`).
 
 Creality Print refuses ABS + PLA printed by layer (`FILAMENTS_DIFFERENT_TEMP`, exit code -62); that is real slicer behaviour. Only `abs-pla/by-layer-refused` slices them by layer and asserts the refusal. Every other ABS + PLA scenario (nozzle `*-abs-pla`, cfs `spools-*`, bed `abs-plus-pla-which-bed-wins`) slices by object with arrange true.
 

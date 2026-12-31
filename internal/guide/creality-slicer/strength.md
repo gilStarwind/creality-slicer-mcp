@@ -1,6 +1,6 @@
 # Strength: walls, infill and where to spend material
 
-Creality Print 7.2 or 7.3. Strength comes mostly from walls and shells, much less from infill. Spend material where the load goes.
+Creality Print 7.2, 7.3 or 8.0. Strength comes mostly from walls and shells, much less from infill. Spend material where the load goes.
 
 ## Order of effect
 

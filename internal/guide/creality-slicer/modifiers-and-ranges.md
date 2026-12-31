@@ -1,6 +1,6 @@
 # Modifiers, per-object settings and height ranges
 
-Creality Print 7.2 or 7.3. Project settings apply to everything. Four narrower tools change a smaller region.
+Creality Print 7.2, 7.3 or 8.0. Project settings apply to everything. Four narrower tools change a smaller region.
 
 ## Settings scopes
 

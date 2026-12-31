@@ -1,6 +1,6 @@
 # Supports
 
-Creality Print 7.2 or 7.3. Supports are material printed under overhangs so the layers above have something to sit on. On the K2 Combo they are off by default.
+Creality Print 7.2, 7.3 or 8.0. Supports are material printed under overhangs so the layers above have something to sit on. On the K2 Combo they are off by default.
 
 ## Turn them on first
 

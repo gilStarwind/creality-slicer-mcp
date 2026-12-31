@@ -256,3 +256,110 @@ func TestSanitizeTurnsCodeFragmentsIntoUnparsed(t *testing.T) {
 		t.Errorf("comparison with a code operand = %+v", cmp)
 	}
 }
+
+// Shapes that appeared with 8.0: options defined in the constructor by an index
+// loop over an array of keys, and a range loop named key next to the
+// init_extruder_enum lambda. The parser and the independent scan must agree.
+func TestArrayAndKeyLoops(t *testing.T) {
+	src := `
+inline constexpr const char *span_keys[] = { "span_a", "span_b" };
+PrintConfigDef::PrintConfigDef()
+{
+    this->init_fff_params();
+    for (size_t i = 0; i < std::size(m_old_options); ++i) {
+        register_key(m_old_options[i]);
+    }
+    const char *span_labels[] = { L("Span A"), L("Span B") };
+    for (size_t i = 0; i < std::size(span_keys); ++i) {
+        auto *def = this->add(span_keys[i], coFloats);
+        def->default_when_missing_from_project = true;
+        def->label = span_labels[i];
+        def->min = 0.;
+        def->set_default_value(new ConfigOptionFloats{0.});
+    }
+}
+void PrintConfigDef::init_fff_params()
+{
+    ConfigOptionDef* def;
+    for (const char *key : {"kind_x", "kind_y", "kind_z"}) {
+        def = this->add(key, coStrings);
+        def->set_default_value(new ConfigOptionStrings{});
+    }
+}
+`
+	ct, err := loadClean("s.cpp", []byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dp := newDefParser(ct, nil)
+	dp.arrays = stringArrays(ct)
+	dp.walkDefs(buildTree(ct))
+	if len(dp.warnings) != 0 {
+		t.Fatalf("warnings: %v", dp.warnings)
+	}
+	b := dp.classes["print"]["span_b"]
+	if len(dp.order) != 5 || b == nil || b.Label != "Span B" || b.Min == nil || *b.Min != 0 {
+		t.Fatalf("%d options, span_b = %+v", len(dp.order), b)
+	}
+	raw := rawScan(ct.Raw)
+	if raw.KeyLoopSites != 1 || raw.KeyLoopKeys != 3 || raw.LambdaSites != 0 || len(raw.ArrayLoops) != 1 || len(raw.Unexplained) != 0 {
+		t.Errorf("scan: %+v", raw)
+	}
+}
+
+// 8.0 picks the extruder page's name at run time and changes an option before
+// it adds the line; both must still give the option its place.
+func TestGuiPageNameChoiceAndOptionVariable(t *testing.T) {
+	src := `
+void TabX::build()
+{
+    const wxString page_name = shared ? wxString(L("Extruder")) : wxString::Format("Extruder %d", int(i + 1));
+    auto page = add_options_page(page_name, "icon", true);
+    auto optgroup = page->new_optgroup(L("Contour"), L"p");
+    auto held = optgroup->get_option("widget_on");
+    held.opt.tooltip = other;
+    optgroup->append_single_option_line(held);
+}
+`
+	ct, err := loadClean("t.cpp", []byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := newGuiParser(ct, buildTree(ct))
+	tab := g.runTab("x", "s", "TabX::build")
+	if len(g.warns) != 0 || tab == nil || len(tab.Pages) != 1 {
+		t.Fatalf("warnings %v, tab %+v", g.warns, tab)
+	}
+	p := tab.Pages[0]
+	if p.Title != "Extruder <n>" || len(p.Groups) != 1 || p.Groups[0].Title != "Contour" || len(p.Groups[0].Options) != 1 {
+		t.Errorf("page %+v", p)
+	}
+}
+
+// Since 8.0 a preset key list can name an element of a key array.
+func TestKeyListArrayElements(t *testing.T) {
+	src := `
+static std::vector<std::string> s_list {
+    "plain", span_keys[0],
+    span_keys[1], other_keys[0]
+};
+`
+	ct, err := loadClean("p.cpp", []byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	kl := parseKeyLists(ct, buildTree(ct), map[string][]string{"span_keys": {"span_a", "span_b"}})["s_list"]
+	if !kl.Has("plain") || !kl.Has("span_a") || !kl.Has("span_b") || len(kl.Items) != 3 {
+		t.Errorf("items %+v", kl)
+	}
+	if kl == nil || len(kl.Unresolved) != 1 {
+		t.Errorf("the unknown array must be reported: %+v", kl)
+	}
+	lines := []string{"const char *k[] = { \"a\", // one", " SOME_MACRO, \"c\" };"}
+	if n := rawArrayLen("k", lines); n != 3 {
+		t.Errorf("rawArrayLen = %d, want 3", n)
+	}
+	if n := rawArrayLen("nope", lines); n != -1 {
+		t.Errorf("rawArrayLen of an unknown array = %d", n)
+	}
+}

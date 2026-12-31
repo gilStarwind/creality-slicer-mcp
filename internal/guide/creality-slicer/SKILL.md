@@ -8,7 +8,7 @@ metadata:
 
 # Creality slicer guide
 
-Written for Creality Print 7.2 or 7.3 and the K2 family. Call the tools by their bare names, such as create_project; your client may add a prefix. The same topics are served by get_guide, so any client can read them.
+Written for Creality Print 7.2, 7.3 or 8.0 and the K2 family. Call the tools by their bare names, such as create_project; your client may add a prefix. The same topics are served by get_guide, so any client can read them.
 
 ## Start here
 

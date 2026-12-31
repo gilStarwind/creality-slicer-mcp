@@ -135,7 +135,7 @@ func TestDarwinTwoInstallsPicksHighestSupported(t *testing.T) {
 	fs := newMemFS()
 	old := addApp(fs, "/Applications", "Creality Print 7.2", "7.2.2.5483")
 	addApp(fs, testHome+"/Applications", "Creality Print", "7.3.3.6461")
-	addApp(fs, "/Applications", "Creality Print 8", "8.0.0.1")
+	addApp(fs, "/Applications", "Creality Print 9", "9.0.0.1")
 	in, _ := Detect(context.Background(), Options{Platform: darwinPlatform(fs, noRun)})
 	if in.Version != "7.3.3" || in.Dir != testHome+"/Applications/Creality Print.app" {
 		t.Errorf("%+v", in)
@@ -147,7 +147,7 @@ func TestDarwinTwoInstallsPicksHighestSupported(t *testing.T) {
 
 func TestDarwinUnsupportedVersion(t *testing.T) {
 	fs := newMemFS()
-	addApp(fs, "/Applications", "Creality Print", "8.0.0.1")
+	addApp(fs, "/Applications", "Creality Print", "9.0.0.1")
 	in, _ := Detect(context.Background(), Options{Platform: darwinPlatform(fs, noRun)})
 	if !in.Found || in.Supported || in.ReasonCode != ReasonUnsupportedVersion {
 		t.Errorf("%+v", in)

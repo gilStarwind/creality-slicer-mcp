@@ -3,8 +3,8 @@
 # Creality Slicer MCP
 
 Slice for your Creality K2 or K2 Combo from Claude Desktop and other MCP
-clients, with the Creality Print you already have installed (7.3 preferred,
-7.2 works). The assistant builds real Creality Print projects with the right
+clients, with the Creality Print you already have installed (8.0 or 7.3
+preferred, 7.2 works). The assistant builds real Creality Print projects with the right
 printer, process and filament presets, places your models, explains every
 setting in plain words before changing it, slices to G-code, and shows previews
 of the plate and of single layers. It handles multi-colour work on the CFS
@@ -81,7 +81,7 @@ entries, the guide skill, the cache and the program; your projects are kept.
 
 ## Requirements
 
-- Creality Print 7.3 or 7.2 on the computer that runs the server. Nothing else
+- Creality Print 8.0, 7.3 or 7.2 on the computer that runs the server. Nothing else
   is needed from you: the server drives the app's own command line.
 - Windows, or an Apple silicon Mac, for slicing. macOS support is new and
   experimental. Intel Macs are not supported (Creality's macOS build is Apple

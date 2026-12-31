@@ -8,13 +8,14 @@ import (
 
 func TestVersionsAndLoadByMajorMinor(t *testing.T) {
 	vs := Versions()
-	if len(vs) != 2 || vs[0] != "7.2.1" || vs[1] != "7.3.0" {
+	if len(vs) != 3 || vs[0] != "7.2.1" || vs[1] != "7.3.0" || vs[2] != "8.0.0" {
 		t.Fatalf("Versions = %v", vs)
 	}
 	cases := map[string]string{
 		"7.3.0": "7.3.0", "7.3.1": "7.3.0", "7.3.9.1234": "7.3.0",
 		"7.2.1": "7.2.1", "7.2.2": "7.2.1", "7.2.2.5483": "7.2.1",
-		"": "7.3.0", // newest
+		"8.0.0": "8.0.0", "8.0.2.7800": "8.0.0",
+		"": "8.0.0", // newest
 	}
 	for in, want := range cases {
 		c, err := Load(in)
@@ -22,9 +23,9 @@ func TestVersionsAndLoadByMajorMinor(t *testing.T) {
 			t.Errorf("Load(%q) = %v, %v; want version %s", in, c, err, want)
 		}
 	}
-	for _, in := range []string{"7.1.0", "7.4.0", "8.0.0", "6.3.0"} {
+	for _, in := range []string{"7.1.0", "7.4.0", "8.1.0", "6.3.0"} {
 		_, err := Load(in)
-		if err == nil || !strings.Contains(err.Error(), "7.2.1, 7.3.0") {
+		if err == nil || !strings.Contains(err.Error(), "7.2.1, 7.3.0, 8.0.0") {
 			t.Errorf("Load(%q) error = %v; want a list of the available versions", in, err)
 		}
 	}
@@ -153,4 +154,44 @@ func containsStr(xs []string, s string) bool {
 		}
 	}
 	return false
+}
+
+// An install newer than the shipped catalogs is described by the newest one,
+// not by the default 7.2.1.
+func TestLoadNearest(t *testing.T) {
+	for in, want := range map[string]string{"8.0.0": "8.0.0", "8.1.0": "8.0.0", "9.0.0": "8.0.0", "7.4.0": "7.3.0", "7.2.2": "7.2.1"} {
+		if c, err := LoadNearest(in); err != nil || c.Version != want {
+			t.Errorf("LoadNearest(%q) = %v, %v; want %s", in, c, err, want)
+		}
+	}
+	if _, err := LoadNearest("6.3.0"); err == nil {
+		t.Error("6.3.0 is older than every catalog")
+	}
+}
+
+func TestEmbedded80Facts(t *testing.T) {
+	c, c73 := mustLoad(t, "8.0.0"), mustLoad(t, "7.3.0")
+	for _, o := range c73.Options() {
+		n, ok := c.Get(o.Key)
+		if !ok {
+			t.Errorf("%s exists in 7.3.0 but not in 8.0.0", o.Key)
+		} else if n.IsVector != o.IsVector {
+			t.Errorf("%s changed between a single value and a list", o.Key)
+		}
+	}
+	// New in 8.0; the bridge spans are defined in a loop over an array.
+	for _, k := range []string{"enable_island_detection", "wall_wall_overlap", "printer_nozzle_types", "filament_wipe_tower_bridge_span_02", "filament_wipe_tower_bridge_span_08"} {
+		if _, ok := c.Get(k); !ok {
+			t.Errorf("%s missing from the 8.0.0 catalog", k)
+		}
+	}
+	if o, _ := c.Get("filament_wipe_tower_bridge_span_04"); o == nil || len(o.PresetTypes) != 1 || o.PresetTypes[0] != "filament" {
+		t.Errorf("the bridge spans are filament settings: %+v", o)
+	}
+	if o, _ := c.Get("zaa_enabled"); o == nil || o.GUIPath() == "" {
+		t.Error("zaa_enabled lost its place in the app")
+	}
+	if o, _ := c.Get("hot_plate_temp"); o == nil || o.Max == nil || *o.Max != 120 {
+		t.Error("hot_plate_temp must be limited to 120 in 8.0")
+	}
 }

@@ -642,6 +642,9 @@ type rawScanResult struct {
 	AxisSites     int
 	FilamentSites int
 	LambdaSites   int
+	KeyLoopSites  int // for (const char *key : {...}) loops with one add(key, ...)
+	KeyLoopKeys   int
+	ArrayLoops    []string // arrays an index loop defines one option per entry of
 	Unexplained   []string
 }
 
@@ -649,6 +652,8 @@ var (
 	reRawSite    = regexp.MustCompile(`(?:this->add(?:_nullable)?|\bnew_def)\s*\(`)
 	reRawLit     = regexp.MustCompile(`(?:this->add(?:_nullable)?|\bnew_def)\s*\(\s*"([^"]+)"\s*,`)
 	reFilLoop    = regexp.MustCompile(`(?s)for\s*\(\s*const\s+char\s*\*\s*opt_key\s*:\s*\{(.*?)\}\s*\)`)
+	reKeyLoop    = regexp.MustCompile(`(?s)for\s*\(\s*const\s+char\s*\*\s*key\s*:\s*\{([^}]*)\}\s*\)\s*\{\s*(?:\w+\s*=\s*)?this->add\s*\(\s*key\s*,`)
+	reRawIndexed = regexp.MustCompile(`this->add\s*\(\s*(\w+)\s*\[\s*\w+\s*\]\s*,`)
 	reAxisRows   = regexp.MustCompile(`\{\s*"[a-z]"\s*,\s*\{`)
 	reLambdaDef  = regexp.MustCompile(`auto\s+init_extruder_enum\s*=`)
 	reLambdaCall = regexp.MustCompile(`\binit_extruder_enum\s*\(`)
@@ -762,6 +767,10 @@ func rawScan(lines []string) rawScanResult {
 		res.FilamentKeys = len(stringLiterals(m[1]))
 	}
 	res.AxisRows = len(reAxisRows.FindAllStringIndex(text, -1))
+	for _, m := range reKeyLoop.FindAllStringSubmatch(text, -1) {
+		res.KeyLoopSites++
+		res.KeyLoopKeys += len(stringLiterals(m[1]))
+	}
 	for _, nl := range res.NonLiteral {
 		switch {
 		case strings.Contains(nl, "axis.name"):
@@ -770,18 +779,56 @@ func rawScan(lines []string) rawScanResult {
 			res.FilamentSites++
 		case strings.Contains(nl, "(key,") || strings.Contains(nl, "(key ,"):
 			res.LambdaSites++
+		case reRawIndexed.MatchString(nl):
+			res.ArrayLoops = append(res.ArrayLoops, reRawIndexed.FindStringSubmatch(nl)[1])
 		default:
 			res.Unexplained = append(res.Unexplained, nl)
 		}
 	}
+	res.LambdaSites -= res.KeyLoopSites // both add(key, ...)
 	return res
+}
+
+// rawArrayLen counts the entries of a string array by its commas, whatever the
+// entries are, without the parser: an entry the parser cannot read shows up as
+// a mismatch. It is -1 when the array is not found.
+func rawArrayLen(name string, files ...[]string) int {
+	re := regexp.MustCompile(`\b` + regexp.QuoteMeta(name) + `\s*\[\s*\]\s*=\s*\{([^}]*)\}`)
+	for _, lines := range files {
+		var b strings.Builder
+		for _, ln := range lines {
+			if i := strings.Index(ln, "//"); i >= 0 {
+				ln = ln[:i]
+			}
+			b.WriteString(ln + "\n")
+		}
+		if m := re.FindStringSubmatch(b.String()); m != nil {
+			n := 0
+			for _, e := range strings.Split(m[1], ",") {
+				if strings.TrimSpace(e) != "" {
+					n++
+				}
+			}
+			return n
+		}
+	}
+	return -1
 }
 
 func (b *Build) validate(cat *Catalog, guiKeys map[string]bool) map[string]interface{} {
 	dp := b.Defs
 	raw := rawScan(b.CfgCt.Raw)
 	expected := raw.Sites - raw.AxisSites - raw.FilamentSites - raw.LambdaSites +
-		raw.AxisSites*raw.AxisRows + raw.FilamentSites*raw.FilamentKeys + raw.LambdaSites*raw.LambdaCalls
+		raw.AxisSites*raw.AxisRows + raw.FilamentSites*raw.FilamentKeys + raw.LambdaSites*raw.LambdaCalls -
+		raw.KeyLoopSites + raw.KeyLoopKeys - len(raw.ArrayLoops)
+	for _, name := range raw.ArrayLoops {
+		n := rawArrayLen(name, b.CfgCt.Raw, b.HppCt.Raw)
+		if n < 0 {
+			raw.Unexplained = append(raw.Unexplained, "loop over "+name+": array not found")
+			continue
+		}
+		expected += n
+	}
 	parsedSites := 0
 	for _, n := range dp.addSites {
 		parsedSites += n
@@ -819,6 +866,10 @@ func (b *Build) validate(cat *Catalog, guiKeys map[string]bool) map[string]inter
 		if kl == nil {
 			missingFromDefs[name] = []string{"<list not found>"}
 			continue
+		}
+		missingFromDefs[name] = append(missingFromDefs[name], kl.Unresolved...)
+		if len(missingFromDefs[name]) == 0 {
+			delete(missingFromDefs, name)
 		}
 		for _, it := range kl.Items {
 			if _, ok := defPrint[it.Key]; !ok {
@@ -905,6 +956,7 @@ func (b *Build) validate(cat *Catalog, guiKeys map[string]bool) map[string]inter
 		"generator_sites": map[string]int{
 			"init_extruder_enum_calls": raw.LambdaCalls, "axis_rows": raw.AxisRows, "filament_override_keys": raw.FilamentKeys,
 			"axis_loop_sites": raw.AxisSites, "filament_loop_sites": raw.FilamentSites, "lambda_sites": raw.LambdaSites,
+			"key_loop_sites": raw.KeyLoopSites, "key_loop_keys": raw.KeyLoopKeys, "array_loop_sites": len(raw.ArrayLoops),
 		},
 		"expected_definitions":            expected,
 		"parsed_definitions":              parsedSites,

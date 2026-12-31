@@ -1,6 +1,6 @@
 # K2 Combo: printer facts, presets, pitfalls
 
-Facts for Creality Print 7.2 or 7.3 and the K2 family. Other models (K2 Plus, K2 Pro, K2 SE) have their own presets; never mix them into a K2 project.
+Facts for Creality Print 7.2, 7.3 or 8.0 and the K2 family. Other models (K2 Plus, K2 Pro, K2 SE) have their own presets; never mix them into a K2 project.
 
 ## The machine
 

@@ -36,7 +36,7 @@ const (
 )
 
 // serverInstructions are delivered once per session, before any tool text.
-const serverInstructions = `Prepare, tune and slice Creality K2 prints with the Creality Print 7.2 or 7.3 installed on this computer (7.3 preferred; it needs nothing extra from the user), and explain every setting. Search for these tools when the user wants to slice a model, choose print settings, or asks what a slicer setting does.
+const serverInstructions = `Prepare, tune and slice Creality K2 prints with the Creality Print 7.2, 7.3 or 8.0 installed on this computer (8.0 or 7.3 preferred; they need nothing extra from the user), and explain every setting. Search for these tools when the user wants to slice a model, choose print settings, or asks what a slicer setting does.
 Start: call get_slicer_status, then get_guide (topic start) for the workflow, then create_project or open_project.
 Rules for every call:
 - Paths are absolute paths on this computer. Source files are never modified: projects live in this server's own store.
@@ -105,7 +105,7 @@ var sharedParams = map[string]string{
 var toolTexts = map[string]toolText{
 	// Status and guidance.
 	"get_slicer_status": {
-		Description: `Report whether Creality Print is installed and usable: version, build, supported dialect, profile version and where the presets come from, whether its window is open, the projects folder, the settings catalog version and how many settings have a description from the installed app. Call it first. When the version is neither 7.2 nor 7.3, settings, presets and guides still work but slicing does not. Pass refresh true to detect the install again after installing or updating it.`,
+		Description: `Report whether Creality Print is installed and usable: version, build, supported dialect, profile version and where the presets come from, whether its window is open, the projects folder, the settings catalog version and how many settings have a description from the installed app. Call it first. When the version is not 7.2, 7.3 or 8.0, settings, presets and guides still work but slicing does not. Pass refresh true to detect the install again after installing or updating it.`,
 		Params:      map[string]string{"refresh": "detect Creality Print again and reload presets and descriptions (default false: use the result cached since the server started)"},
 	},
 	"get_guide": {

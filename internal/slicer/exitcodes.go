@@ -109,7 +109,7 @@ func CrashName(code int32) (name string, ok bool) {
 	return "", false
 }
 
-// codes73 are the exit codes Creality Print 7.3 defines
+// codes73 are the exit codes Creality Print 7.3 and 8.0 define
 // (v7.3.0:src/libslic3r/Utils.hpp:26-64, messages in src/slic3r/CLI/CLIError.cpp).
 // 7.3 dropped the transform and export codes of 7.2 (-9 to -13, -15, -16, -20,
 // -22, -23); every other code has the same meaning, so the 7.2 wording is reused.

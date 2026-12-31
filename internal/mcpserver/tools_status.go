@@ -78,8 +78,8 @@ func statusBody(in slicer.Install, f statusFront, textsNote string, drift []stri
 		fmt.Fprintf(&b, "Settings, presets and guides need an installed Creality Print (presets and setting descriptions come from it); the setting names still work. Slicing needs it too. If it is installed in an unusual place, set %s to the full path of the Creality Print executable (on macOS the Creality Print.app or the binary inside it) in the client's config for this server.\n\n", domain.EnvCmd)
 		b.WriteString("Next: get_guide with {\"topic\": \"start\"} to read the workflow, or search_settings to look up a setting.")
 	case !in.Supported:
-		fmt.Fprintf(&b, "Creality Print %s (build %s) is installed but not supported: %s.\n\n", in.Version, in.Build, orDefault(in.Reason, "only versions 7.2 and 7.3 are supported"))
-		b.WriteString("What works: get_guide, search_settings, describe_setting, browse_settings, list_presets, get_preset. What does not: slicing (slice_project). Install Creality Print 7.3 (or 7.2) to slice.\n\n")
+		fmt.Fprintf(&b, "Creality Print %s (build %s) is installed but not supported: %s.\n\n", in.Version, in.Build, orDefault(in.Reason, "only versions 7.2, 7.3 and 8.0 are supported"))
+		b.WriteString("What works: get_guide, search_settings, describe_setting, browse_settings, list_presets, get_preset. What does not: slicing (slice_project). Install Creality Print 8.0 or 7.3 (or 7.2) to slice.\n\n")
 		b.WriteString("Next: get_guide with {\"topic\": \"start\"}.")
 	default:
 		fmt.Fprintf(&b, "Creality Print %s (build %s) is installed and supported (dialect %s). Slicing is available.\n\n", in.Version, in.Build, in.Dialect)
