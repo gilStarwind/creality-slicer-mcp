@@ -239,7 +239,11 @@ func (s *Store) CreateProject(req CreateRequest) (*Info, error) {
 		return fail(errf(CodeInternal, "", "%v", err))
 	}
 	// The first change renders the thumbnails and takes the revision to 1.
-	if err := s.write(id, func(h *handle) error { h.touchAll(); return nil }); err != nil {
+	if err := s.write(id, func(h *handle) error {
+		h.what = "created the project"
+		h.touchAll()
+		return nil
+	}); err != nil {
 		return fail(err)
 	}
 	var info *Info
@@ -365,7 +369,7 @@ func (s *Store) OpenProject(req OpenRequest) (*OpenResult, error) {
 		return fail(errf(CodeInternal, "", "could not place the project: %v", err))
 	}
 	dir = s.dir(id)
-	m := &meta{Name: name, Created: s.now(), Updated: s.now(), Revision: 1, SourcePath: path, Objects: nObjects, Plates: nPlates, Printer: printerName, Spools: links}
+	m := &meta{Name: name, Created: s.now(), Updated: s.now(), Revision: 1, Change: "opened " + filepath.Base(path), SourcePath: path, Objects: nObjects, Plates: nPlates, Printer: printerName, Spools: links}
 	if err := s.writeMeta(id, m); err != nil {
 		return fail(errf(CodeInternal, "", "%v", err))
 	}
@@ -464,6 +468,9 @@ func (s *Store) openInto(ref, source, tmpFile string) (*OpenResult, error) {
 		}
 		return err
 	}
+	if err := s.keepVersion(id, meta0); err != nil {
+		return nil, err
+	}
 	// A crash between the swap and the metadata must not leave an old slice
 	// looking current: the marker makes the next read mark every plate changed.
 	pending := *meta0
@@ -499,6 +506,7 @@ func (s *Store) openInto(ref, source, tmpFile string) (*OpenResult, error) {
 	h.meta.Revision++
 	h.meta.Updated = s.now()
 	h.meta.SourcePath = source
+	h.meta.Change, h.meta.SameAs = "replaced the content by "+filepath.Base(source), 0
 	h.meta.LastSlice = nil
 	h.meta.PlateRev = nil
 	h.allPlates = true
@@ -526,5 +534,7 @@ func (s *Store) openInto(ref, source, tmpFile string) (*OpenResult, error) {
 		return nil, errf(CodeInternal, "", "saving the project metadata failed: %v", err)
 	}
 	done = true
+	s.noteCurrent(id, h.meta)
+	s.pruneHistory(id, maxHistoryVersions, maxHistoryBytes)
 	return res, nil
 }

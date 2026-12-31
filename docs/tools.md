@@ -2,7 +2,7 @@
 
 [Back to README](../README.md) · [Installation](installation.md) · [Configuration](configuration.md)
 
-Creality Slicer MCP exposes 31 tools, grouped below by task: the first seven read the settings catalog, the guide and the installed Creality Print's presets and change nothing; the project tools change only this server's own projects store; the slicing tools run the installed Creality Print. Nothing here talks to a printer. Every tool carries a title and behaviour hints (read-only, changing, destructive) that clients use for approval prompts, and the server sends short instructions that name the rules shared by all tools: paths, the store, the printer handoff and never guessing a setting key. The `creality-slicer` guide skill (see [installation](installation.md#what-is-written-where)) holds the same pages `get_guide` serves.
+Creality Slicer MCP exposes 33 tools, grouped below by task: the first seven read the settings catalog, the guide and the installed Creality Print's presets and change nothing; the project tools change only this server's own projects store; the slicing tools run the installed Creality Print. Nothing here talks to a printer. Every tool carries a title and behaviour hints (read-only, changing, destructive) that clients use for approval prompts, and the server sends short instructions that name the rules shared by all tools: paths, the store, the printer handoff and never guessing a setting key. The `creality-slicer` guide skill (see [installation](installation.md#what-is-written-where)) holds the same pages `get_guide` serves.
 
 Conventions shared by the tools:
 
@@ -294,6 +294,25 @@ Write the project as a Creality Print 3MF, for painting or checks in the app.
 - `overwrite` (boolean, optional, default false).
 
 The front matter has `file` and `bytes`. The file is not linked to the store: after saving changes in the app, call `open_project` on it. When the project was made from CFS spools, the copy carries the spool links in an extra member (`Metadata/creality_slicer_mcp.json`; an older one is always dropped), and the project remembers the exported path in its metadata (no new revision). Opening that file again restores the slots from the member, or, when the app dropped the member by saving, from the project that exported the path; only the links from the first filament on whose preset is unchanged are kept. The reply says where they came from (`CFS slots restored from ...`), and the slice handoff then has its `slot_map`.
+
+### `duplicate_project`
+
+Copy a project under a new id, to try something without touching the original.
+
+- `project` (string, required), `name` (string, optional): the name of the copy, not used by another project yet (default: the project's name with `copy` added).
+
+The copy has the objects, settings, presets and spool links. It starts at revision 1, without slices, G-code or earlier versions. The front matter has the project fields of the copy, `objects` and `plates`.
+
+### `undo_change`
+
+Undo the last change to a project, or go back to an earlier version.
+
+- `project` (string, required).
+- `revision` (integer, optional): the version to go back to (default: the one before the last change). Calling the tool again steps further back, and after going back to a `revision` it continues from there.
+- `list` (boolean, optional, default false): list the kept versions with what made each one, and change nothing.
+- `include_screenshot` (boolean, optional, default true): attach the screenshot described in the conventions above.
+
+Every change keeps the version it replaces in the `history` folder of the project: the newest 20, fewer when they pass 200 MB together (undoing keeps more for a while, so it never pushes out the versions further back). When the version before the last change was not kept, the call says so and names the kept ones instead of going further back. Changes made before the server kept versions cannot be undone, and neither can `delete_project`. Going back is itself a change: the content returns under a new revision and the replaced version is kept, so an undo can be taken back with `redo_revision`. G-code is not brought back, and a slice made before counts as older than the project. The front matter has the project fields, `restored_revision`, `redo_revision` and `undone`, or `earlier` (`revision`, `change`, `same_as`) with `list`.
 
 ### `delete_project`
 

@@ -248,6 +248,7 @@ func (s *Store) UpdateSettings(ref string, req SettingsRequest) (*SettingsResult
 		}
 	}
 	err := s.write(ref, func(h *handle) error {
+		h.what = settingsChangeText(scope, req)
 		var err error
 		one := func(r SettingsRequest) error {
 			switch scope {

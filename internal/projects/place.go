@@ -120,7 +120,11 @@ func (s *Store) AutoPlace(ref string, plate int, orient, arrange bool) (*Info, e
 	if !orient && !arrange {
 		return nil, invalidf("choose orient, arrange or both", "nothing to do")
 	}
-	err := s.write(ref, func(h *handle) error { _, err := h.autoPlaceScope(plate, orient, arrange); return err })
+	err := s.write(ref, func(h *handle) error {
+		h.what = "arranged objects"
+		_, err := h.autoPlaceScope(plate, orient, arrange)
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}

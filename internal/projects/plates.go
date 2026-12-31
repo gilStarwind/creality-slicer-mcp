@@ -49,6 +49,10 @@ var plateVectors = []string{"wipe_tower_x", "wipe_tower_y"}
 func (s *Store) ManagePlates(ref string, req PlatesRequest) (*PlatesResult, error) {
 	res := &PlatesResult{}
 	err := s.write(ref, func(h *handle) error {
+		h.what = fmt.Sprintf("changed plate %d (%s)", req.Plate, req.Action)
+		if req.Action == PlateAdd {
+			h.what = "added a plate"
+		}
 		switch req.Action {
 		case PlateAdd:
 			// The number of plates decides the layout of the scene: carry the objects
@@ -193,6 +197,7 @@ type HeightRangesResult struct {
 func (s *Store) SetHeightRangesDetailed(ref, object string, ranges []RangeSpec) (*HeightRangesResult, error) {
 	var notes []string
 	err := s.write(ref, func(h *handle) error {
+		h.what = "changed the height ranges of " + object
 		o, err := h.objectByRef(object)
 		if err != nil {
 			return err
@@ -340,6 +345,7 @@ func (s *Store) SetLayerActions(ref string, plate int, actions []LayerAction) (*
 		plate = 1
 	}
 	err := s.write(ref, func(h *handle) error {
+		h.what = fmt.Sprintf("changed the layer actions of plate %d", plate)
 		cfg, err := h.cfg()
 		if err != nil {
 			return err

@@ -221,12 +221,21 @@ func (p *Project) Save(dest string) error {
 		}
 		return err2
 	}
-	return p.rebind(dest)
+	if err := rebindFile(p, dest); err != nil {
+		return fmt.Errorf("%w: %v", ErrReopen, err)
+	}
+	return nil
 }
 
 // ErrReplace is wrapped in the error of a Save whose file could not be replaced
 // (another program holds it); the project still has every pending change.
 var ErrReplace = errors.New("the project file could not be replaced")
+
+// ErrReopen is wrapped in the error of a Save that wrote the file but could not
+// open it again: the new content is in place.
+var ErrReopen = errors.New("the saved project file could not be opened")
+
+var rebindFile = (*Project).rebind
 
 // renameBudget is the total time Save keeps trying to replace the file.
 var renameBudget = 3 * time.Second

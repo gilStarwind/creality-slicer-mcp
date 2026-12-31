@@ -319,6 +319,7 @@ func (s *Store) Slice(ref string, opts SliceOptions) (*SliceOutcome, error) {
 	if opts.Arrange || opts.Orient {
 		if err := s.write(id, func(h *handle) error {
 			var perr error
+			h.what = "arranged objects for a slice"
 			moved, perr = h.autoPlaceScope(opts.Plate, opts.Orient, opts.Arrange)
 			return perr
 		}); err != nil {

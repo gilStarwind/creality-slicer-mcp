@@ -81,6 +81,7 @@ func (h *handle) highestSlot() (int, string) {
 func (s *Store) SetPresets(ref string, req PresetsRequest) (*PresetsResult, error) {
 	res := &PresetsResult{}
 	err := s.write(ref, func(h *handle) error {
+		h.what = "changed the presets"
 		cfg, err := h.cfg()
 		if err != nil {
 			return err

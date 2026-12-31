@@ -93,7 +93,7 @@ var toolAnnotations = map[string]toolAnnotation{
 	"add_model": annAdditive, "update_object": annChanging, "group_objects": annChanging, "remove_object": annChanging, "remove_part": annChanging,
 	"update_settings": annChanging, "set_presets": annChanging, "add_modifier": annAdditive,
 	"set_height_ranges": annChanging, "set_layer_actions": annChanging, "manage_plates": annChanging,
-	"export_project": annChanging, "delete_project": annChanging,
+	"export_project": annChanging, "delete_project": annChanging, "duplicate_project": annAdditive, "undo_change": annChanging,
 	// open_project with into replaces a project; slice_project replaces the G-code and, with arrange or orient, the object positions.
 	// open_in_app writes a copy into the project's view folder and starts an
 	// application window: it changes the store and is open world.
@@ -359,6 +359,17 @@ Returns the part list (name, filament), the warnings and a screenshot.`,
 		Params: map[string]string{
 			"path":      "absolute path of the .3mf file to write; missing folders are created",
 			"overwrite": "replace an existing file (default false)",
+		},
+	},
+	"duplicate_project": {
+		Description: `Copy a project under a new id, with its objects, settings, presets and spool links, so you can try something without touching the original. The copy starts without slices, G-code or earlier versions. For one or two settings, compare_slices shows the difference without a copy.`,
+		Params:      map[string]string{"name": "name of the copy, not yet used by another project (default: the project's name with copy added)"},
+	},
+	"undo_change": {
+		Description: `Undo the last change to a project: settings, presets, objects, plates, layer actions, an arrange, or open_project with into. Call it again to step further back, or pass a revision to go back to that version; the next undo then continues from there. list true shows the kept versions and what made each one, and changes nothing. The version that is replaced is kept too, so an undo can be taken back. The newest 20 versions are kept, fewer when they are large; changes made before this server kept versions cannot be undone, and neither can delete_project. G-code is not brought back: slice again.`,
+		Params: map[string]string{
+			"revision": "revision to go back to, from the list (default: the version before the last change, or before the version you went back to)",
+			"list":     "true lists the kept versions and changes nothing (default false)",
 		},
 	},
 	"delete_project": {
