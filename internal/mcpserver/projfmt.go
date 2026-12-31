@@ -381,15 +381,31 @@ func labelCell(labels map[int][]string, id int) string {
 	return " | -"
 }
 
+// maxPlainParts is how many normal parts without a filament of their own
+// writeParts lists for an object.
+const maxPlainParts = 40
+
 // writeParts lists the modifiers, negative parts, support enforcers and
-// support blockers of the objects with their size and centre on the plate.
+// support blockers of the objects with their size and centre on the plate, and
+// the parts of an object that has several.
 func writeParts(b *strings.Builder, in *projects.Info) {
 	first := true
 	for _, o := range in.Objects {
+		normal, plain := 0, 0
 		for _, p := range o.Parts {
-			// A normal part is listed when it has a filament of its own.
+			if p.Subtype == threemf.SubtypeNormal {
+				normal++
+			}
+		}
+		for _, p := range o.Parts {
+			// A normal part is listed when it has a filament of its own or is one of
+			// several (the first maxPlainParts); its size is not measured then.
+			size, centre := vec3(p.Size), vec3(p.Center)
 			if p.Subtype == threemf.SubtypeNormal && p.Filament == 0 {
-				continue
+				if plain++; normal < 2 || plain > maxPlainParts {
+					continue
+				}
+				size, centre = "-", "-"
 			}
 			if first {
 				b.WriteString("\nParts (object | part id | kind | name | size mm | centre x,y,z | overrides | filament):\n")
@@ -399,7 +415,10 @@ func writeParts(b *strings.Builder, in *projects.Info) {
 			if p.Filament > 0 {
 				fil = strconv.Itoa(p.Filament)
 			}
-			fmt.Fprintf(b, "%s | %d | %s | %s | %s | %s | %d | %s\n", pipeSafe(o.Name), p.ID, partKindName(p.Subtype), orDash(p.Name), vec3(p.Size), vec3(p.Center), p.Overrides, fil)
+			fmt.Fprintf(b, "%s | %d | %s | %s | %s | %s | %d | %s\n", pipeSafe(o.Name), p.ID, partKindName(p.Subtype), orDash(p.Name), size, centre, p.Overrides, fil)
+		}
+		if normal > 1 && plain > maxPlainParts {
+			fmt.Fprintf(b, "%s | %d more parts without a filament of their own\n", pipeSafe(o.Name), plain-maxPlainParts)
 		}
 	}
 	writeRanges(b, in)

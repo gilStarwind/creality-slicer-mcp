@@ -244,9 +244,9 @@ var toolTexts = map[string]toolText{
 		},
 	},
 	"add_model": {
-		Description: `Add a model file to a plate. Without position it is placed automatically in free space; with keep_positions every object stays where the file has it (for a file laid out on the bed, like a FreeCAD export). Scale, rotation, copies and filament apply to every copy. Reports where each copy went, its size and whether it fits, and warns when the size looks like the wrong unit. A model that does not fit fails with the free area. Unit hint: STL files carry no units, and the slicer reads them as millimetres.`,
+		Description: `Add a model file to a plate. Without position it is placed automatically in free space; with keep_positions every object stays where the file has it (for a file laid out on the bed, like a FreeCAD export). Scale, rotation, copies and filament apply to every copy. Reports where each copy went, its size and whether it fits, and warns when the size looks like the wrong unit. A model that does not fit fails with the free area. Unit hint: STL files carry no units, and the slicer reads them as millimetres. A STEP file is converted to a mesh in its own units, one object with a part per solid.`,
 		Params: map[string]string{
-			"path":           "absolute path of a .stl, .obj or .3mf file; a .3mf adds all of its objects unless objects names some",
+			"path":           "absolute path of a .stl, .obj, .3mf, .step or .stp file (STEP needs a Python with cadquery on this computer); a .3mf adds all of its objects unless objects names some",
 			"objects":        "names of the objects to take from a .3mf (default: all of them); an unknown name lists the names in the file",
 			"plate":          "plate to add to, starting at 1 (default 1)",
 			"position":       "[x, y] or [x, y, z] in mm of the model's centre, measured from the corner of its own plate (default: automatic placement)",

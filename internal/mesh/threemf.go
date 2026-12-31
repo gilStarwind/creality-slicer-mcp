@@ -192,6 +192,15 @@ type Placed struct {
 	// Skipped names the parts of a slicer project object that were not taken:
 	// modifiers, negative parts, support blockers and enforcers (see add_model).
 	Skipped []string
+	// Parts are the bodies Mesh is made of, in the same coordinates, when they
+	// must stay separate parts of one object (a STEP file); empty otherwise.
+	Parts []NamedMesh
+}
+
+// NamedMesh is one part of a Placed.
+type NamedMesh struct {
+	Name string
+	Mesh *Mesh
 }
 
 // Read3MF reads every build item of a 3MF as one flattened mesh: components
