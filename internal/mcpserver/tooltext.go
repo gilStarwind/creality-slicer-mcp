@@ -396,7 +396,7 @@ Returns the part list (name, filament), the warnings and a screenshot.`,
 		},
 	},
 	"compare_slices": {
-		Description: `Slice a plate as the project is now and once per variant, and compare print time, filament grams, purge, layers and filament cost side by side. Use it when the user weighs options, for example 0.16 against 0.20 mm layers, or two infill settings. A variant is a process preset, project settings, arranged objects, or a mix. The project, its last slice and its G-code are not changed, and no G-code is kept: the reply gives the call that keeps each variant. Presets and settings of every variant are checked before anything is sliced; one that fails to slice is reported and the others go on. The slices run one after another, so it takes about as long as that many slice_project calls: past wait seconds the reply gives a job_id for get_slice_status.`,
+		Description: `Slice a plate as the project is now and once per variant, and compare print time, filament grams, purge, layers and filament cost side by side, with the features that gain or lose the most time. Use it when the user weighs options, for example 0.16 against 0.20 mm layers, or two infill settings. A variant is a process preset, project settings, arranged objects, or a mix. The project, its last slice and its G-code are not changed, and no G-code is kept: the reply gives the call that keeps each variant. Presets and settings of every variant are checked before anything is sliced; one that fails to slice is reported and the others go on. The slices run one after another, so it takes about as long as that many slice_project calls: past wait seconds the reply gives a job_id for get_slice_status.`,
 		Params: map[string]string{
 			"plate":              "plate to compare, starting at 1 (default 1)",
 			"variants":           "1 to 5 ways to slice the plate, each compared with the project as it is (which is always sliced too, so do not list it)",
@@ -442,10 +442,10 @@ Narrow with objects, layers or z, features. Long answers are paged.`,
 		},
 	},
 	"get_slice_report": {
-		Description: `Read the result of the last slice of a plate: summary, filaments (grams, mm, cm3 per tool), objects (labels and boxes), layers (count and heights), one layer (extrusion by feature, with a picture) or settings (values that differ from the process preset, then the plate, object, part and height range settings as they were when sliced). A report older than the project says so. Slice first with slice_project.`,
+		Description: `Read the result of the last slice of a plate: summary, time (what the print time goes to: walls, infill, travel, filament changes), filaments (grams, mm, cm3 per tool), objects (labels and boxes), layers (count and heights), one layer (extrusion by feature, with a picture) or settings (values that differ from the process preset, then the plate, object, part and height range settings as they were when sliced). A report older than the project says so. Slice first with slice_project.`,
 		Params: map[string]string{
 			"plate":    "plate, starting at 1 (default 1)",
-			"section":  "summary (default), filaments, objects, layers, layer or settings",
+			"section":  "summary (default), time, filaments, objects, layers, layer or settings",
 			"layer":    "layer number, starting at 1; for section layer",
 			"z":        "height in mm; for section layer, the nearest layer is used when layer is not given",
 			"color_by": "feature (default), filament or speed; how the layer picture is coloured",

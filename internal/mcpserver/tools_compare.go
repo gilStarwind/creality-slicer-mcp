@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"sort"
 	"strings"
 	"time"
 
@@ -137,6 +138,42 @@ func signed(diff float64, text string, base float64) string {
 	return out
 }
 
+// timeDiffs names the parts of the printing time that differ most from the current
+// project's. Differences under 1% of the print are within what the split can tell.
+func timeDiffs(cur, p *projects.PlateResult) string {
+	type diff struct {
+		name string
+		s    float64
+	}
+	if len(cur.Times) == 0 || len(p.Times) == 0 {
+		return ""
+	}
+	by := map[string]float64{}
+	for _, t := range p.Times {
+		by[t.Feature] += t.Seconds
+	}
+	for _, t := range cur.Times {
+		by[t.Feature] -= t.Seconds
+	}
+	var ds []diff
+	for name, s := range by {
+		if math.Abs(s) >= max(10, 0.01*float64(cur.TimeSeconds)) {
+			ds = append(ds, diff{name, s})
+		}
+	}
+	sort.Slice(ds, func(i, j int) bool {
+		if a, b := math.Abs(ds[i].s), math.Abs(ds[j].s); a != b {
+			return a > b
+		}
+		return ds[i].name < ds[j].name
+	})
+	var parts []string
+	for _, d := range ds[:min(len(ds), 5)] {
+		parts = append(parts, pipeSafe(d.name)+" "+signed(d.s, elapsedText(math.Abs(d.s)), 0))
+	}
+	return strings.Join(parts, ", ")
+}
+
 // compareReply is a table of the variants against the project as it is, what
 // each changed, and how to keep one.
 func compareReply(info *projects.Info, c *projects.Comparison) *toolResult {
@@ -153,7 +190,7 @@ func compareReply(info *projects.Info, c *projects.Comparison) *toolResult {
 			hasCost = hasCost || r.Cost > 0
 		}
 	}
-	var table, changes, failed, notes strings.Builder
+	var table, changes, failed, notes, times strings.Builder
 	table.WriteString("variant | time | filament g | layers | filament changes")
 	if hasPurge {
 		table.WriteString(" | purge g")
@@ -196,6 +233,9 @@ func compareReply(info *projects.Info, c *projects.Comparison) *toolResult {
 			dt, dg := p.TimeSeconds-cur.TimeSeconds, round2(p.TotalG-cur.TotalG)
 			f.TimeDiffS, f.TotalDiffG = &dt, &dg
 			timeCell += " (" + signed(float64(dt), durText(max(dt, -dt)), float64(cur.TimeSeconds)) + ")"
+			if l := timeDiffs(cur, p); l != "" {
+				fmt.Fprintf(&times, "%s | %s\n", name, l)
+			}
 			gramCell += " (" + signed(dg, gramsText(math.Abs(dg)), cur.TotalG) + ")"
 		}
 		front.Variants = append(front.Variants, f)
@@ -239,6 +279,9 @@ func compareReply(info *projects.Info, c *projects.Comparison) *toolResult {
 	}
 	if timeDiffers || gramsDiffer {
 		b.WriteString("\n")
+	}
+	if times.Len() > 0 {
+		b.WriteString("\nWhere the time changes against current (variant | largest differences, approximate):\n" + times.String())
 	}
 	if hasPurge {
 		b.WriteString("\nPurge is the prime tower plus the flush of the filament changes, and is part of the filament grams.\n")

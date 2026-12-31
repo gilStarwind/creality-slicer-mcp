@@ -52,7 +52,7 @@ Call check_project first: it lists what the slicer would refuse, and what it wou
 
 slice_project with plate 0 slices every plate. The call waits up to 60 seconds (`wait`, at most 600); a longer slice carries on in the background and the reply gives a job_id: call get_slice_status with that job_id and `wait` 60 until it says finished (a second slice_project on the same project is refused while it runs). `background` true returns the job_id at once. Ask for `preview` small or large to see the sliced plate and its first layer.
 
-Read the summary: print time, grams per tool, layer count, warnings. get_slice_report gives more: sections `filaments`, `objects`, `layers`, and `layer` (with a picture, coloured by feature, filament or speed). To weigh options first, such as two layer heights, use compare_slices (see `speed-vs-quality`).
+Read the summary: print time, grams per tool, layer count, warnings. get_slice_report gives more: sections `time` (what the print time goes to), `filaments`, `objects`, `layers`, and `layer` (with a picture, coloured by feature, filament or speed). To weigh options first, such as two layer heights, use compare_slices (see `speed-vs-quality`).
 
 ## 7. Hand off to the printer
 
