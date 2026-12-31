@@ -1,6 +1,6 @@
 # K2 Combo: printer facts, presets, pitfalls
 
-Facts for Creality Print 7.2, 7.3 or 8.0 and the K2 family. Other models (K2 Plus, K2 Pro, K2 SE) have their own presets; never mix them into a K2 project.
+Facts for Creality Print 7.2, 7.3 or 8.0 and the K2 family. Other models have their own presets; never mix them into a K2 project. For the K2 Plus read `k2-plus`.
 
 ## The machine
 
@@ -10,7 +10,7 @@ Facts for Creality Print 7.2, 7.3 or 8.0 and the K2 family. Other models (K2 Plu
 
 ## Default presets
 
-Printer presets, one per nozzle: `Creality K2 0.4 nozzle` (the default), `Creality K2 0.2 nozzle`, `Creality K2 0.6 nozzle`, `Creality K2 0.8 nozzle`.
+Printer presets, one per nozzle: `Creality K2 0.4 nozzle` (the default, unless the server is set to another printer), `Creality K2 0.2 nozzle`, `Creality K2 0.6 nozzle`, `Creality K2 0.8 nozzle`.
 
 Process presets for the 0.4 nozzle, named `<height>mm Standard @Creality K2 0.4 nozzle`: 0.08, 0.12, 0.16, 0.20 (default), 0.24, 0.28, plus a 0.08 HueForge one. The other nozzles have one Standard process each (0.10 for 0.2, 0.30 for 0.6, 0.40 for 0.8).
 

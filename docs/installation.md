@@ -117,13 +117,13 @@ Changes nothing that stays (the data folder check creates and removes one tempor
 | --- | --- |
 | Executable, PATH | The running program, and whether its folder is on `PATH`. |
 | AI clients | Which clients are registered, including edited entries and entries that run another copy. |
-| Settings | The environment settings; a bad `CREALITY_SLICER_MCP_CMD`, `TRANSPORT` or `ADDR` is a failure because the server will not start. |
+| Settings | The environment settings, with the default printer when one is set; a bad `CREALITY_SLICER_MCP_CMD`, `TRANSPORT` or `ADDR` is a failure because the server will not start. |
 | Data folder | Whether `~/.creality-slicer-mcp` can be written. |
 | Creality Print | Version, build and dialect of the install found; a warning "slicing disabled" when it is missing or not 7.2.x, 7.3.x or 8.0.x. |
 | Creality Print data | Whether the app's own data folder can be read. |
-| Profiles | How many process and filament presets the installed bundle has for `Creality K2 0.4 nozzle`. |
+| Profiles | How many process and filament presets the installed bundle has for the default printer (`Creality K2 0.4 nozzle`, or `CREALITY_SLICER_MCP_PRINTER`); a warning when that printer preset is not installed. |
 | Setting descriptions | How many settings have a description from the app's message catalogs. |
-| Settings catalog | Settings the installed K2 presets use that the shipped catalog does not know (up to ten are listed); they are not written into new projects, or into an opened project when set_presets rebuilds its settings; projects opened from the app otherwise keep them. |
+| Settings catalog | Settings the installed presets of the default printer's model use that the shipped catalog does not know (up to ten are listed); they are not written into new projects, or into an opened project when set_presets rebuilds its settings; projects opened from the app otherwise keep them. |
 | Update | Whether a newer release exists (skipped in development builds). |
 
 A warning does not make doctor fail; the exit status is 1 only when a check fails.

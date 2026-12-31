@@ -61,6 +61,9 @@ type Config struct {
 	// Profiles reads the presets, Catalog validates settings.
 	Profiles *profiles.Store
 	Catalog  *catalog.Catalog
+	// DefaultPrinter is the printer preset of a project that names none
+	// (default the constant DefaultPrinter).
+	DefaultPrinter string
 	// Now is the clock (default time.Now); tests set it.
 	Now func() time.Time
 }
@@ -84,6 +87,9 @@ func New(cfg Config) (*Store, error) {
 	}
 	if cfg.Profiles == nil || cfg.Catalog == nil {
 		return nil, fmt.Errorf("projects: the presets and the setting catalog are required")
+	}
+	if cfg.DefaultPrinter == "" {
+		cfg.DefaultPrinter = DefaultPrinter
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now

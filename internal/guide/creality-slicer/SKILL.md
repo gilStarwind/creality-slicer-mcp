@@ -1,6 +1,6 @@
 ---
 name: creality-slicer
-description: Workflows and rules for the creality-slicer MCP server, which slices 3D models with the Creality Print installed on this computer and explains its settings. Use when the user wants to slice or prepare a print for a Creality K2 or K2 Combo, choose or explain printer, process and filament settings, set up multi-colour prints with the CFS, fix a failed slice, look at sliced G-code, or hand a slice over to the creality-k2-mcp server.
+description: Workflows and rules for the creality-slicer MCP server, which slices 3D models with the Creality Print installed on this computer and explains its settings. Use when the user wants to slice or prepare a print for a Creality K2, K2 Combo or K2 Plus, choose or explain printer, process and filament settings, set up multi-colour prints with the CFS, fix a failed slice, look at sliced G-code, or hand a slice over to the creality-k2-mcp server.
 metadata:
   generator: creality-slicer-mcp
   version: "0.1.0"
@@ -33,6 +33,7 @@ Written for Creality Print 7.2, 7.3 or 8.0 and the K2 family. Call the tools by 
 | --- | --- |
 | `start` | The beginner flow from nothing to G-code, with calls |
 | `k2-combo` | K2 facts, the default presets, filament pitfalls |
+| `k2-plus` | K2 Plus facts: bed, chamber, purge, presets, materials |
 | `multicolor-cfs` | CFS slots, spool matching, colours, flush, prime tower, handoff |
 | `supports` | When and how to enable supports |
 | `strength` | Walls, infill and where to spend material |

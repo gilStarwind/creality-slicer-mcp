@@ -2,7 +2,7 @@
 
 # Creality Slicer MCP
 
-Slice for your Creality K2 or K2 Combo from Claude Desktop and other MCP
+Slice for your Creality K2, K2 Combo or K2 Plus from Claude Desktop and other MCP
 clients, with the Creality Print you already have installed (8.0 or 7.3
 preferred, 7.2 works). The assistant builds real Creality Print projects with the right
 printer, process and filament presets, places your models, explains every

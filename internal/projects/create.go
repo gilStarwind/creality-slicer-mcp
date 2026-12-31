@@ -8,12 +8,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sairaph/creality-slicer-mcp/internal/domain"
 	"github.com/sairaph/creality-slicer-mcp/internal/profiles"
 	"github.com/sairaph/creality-slicer-mcp/internal/threemf"
 )
 
-// DefaultPrinter is the printer of a project that names none.
-const DefaultPrinter = "Creality K2 0.4 nozzle"
+// DefaultPrinter is the printer of a project that names none, unless
+// Config.DefaultPrinter says another.
+const DefaultPrinter = domain.DefaultPrinter
 
 var colourRE = regexp.MustCompile(`^#[0-9A-Fa-f]{6}$`)
 
@@ -27,7 +29,7 @@ type FilamentSpec struct {
 // CreateRequest describes a new project.
 type CreateRequest struct {
 	Name    string
-	Printer string // default DefaultPrinter
+	Printer string // default Config.DefaultPrinter
 	Process string // default: the printer's default process
 	// Filaments are the slots in order; at least one, each with a colour.
 	Filaments []FilamentSpec
@@ -51,6 +53,22 @@ func (s *Store) alternatives(t profiles.Type, printer string, n int) string {
 		}
 	}
 	return "compatible " + string(t) + " presets include: " + strings.Join(names, "; ") + " (list_presets shows all)"
+}
+
+// printersOfTestedModels names the installed system printer presets of the
+// tested models, for the hint of an error.
+func (s *Store) printersOfTestedModels() []string {
+	var names []string
+	for _, model := range testedModels {
+		ds, err := s.cfg.Profiles.List(profiles.TypePrinter, profiles.Filter{PrinterModel: model, Source: "system"})
+		if err != nil {
+			continue
+		}
+		for _, d := range ds {
+			names = append(names, d.Name)
+		}
+	}
+	return names
 }
 
 func (s *Store) getPreset(t profiles.Type, name, printerForHint string) (profiles.Preset, error) {
@@ -136,16 +154,16 @@ func (s *Store) CreateProject(req CreateRequest) (*Info, error) {
 	}
 	printerName := req.Printer
 	if printerName == "" {
-		printerName = DefaultPrinter
+		printerName = s.cfg.DefaultPrinter
 	}
 	printer, err := s.getPreset(profiles.TypePrinter, printerName, "")
 	if err != nil {
-		if alt, lerr := s.cfg.Profiles.List(profiles.TypePrinter, profiles.Filter{PrinterModel: K2Model, Source: "system"}); lerr == nil && len(alt) > 0 {
-			var names []string
-			for _, d := range alt {
-				names = append(names, d.Name)
+		if names := s.printersOfTestedModels(); len(names) > 0 {
+			hint := "K2 printers: " + strings.Join(names, "; ")
+			if req.Printer == "" && printerName != DefaultPrinter {
+				hint = "the default printer is set by " + domain.EnvPrinter + " in this server's environment; pass printer, or correct the setting. " + hint
 			}
-			return nil, invalidf("K2 printers: "+strings.Join(names, "; "), "the printer preset %q was not found", printerName)
+			return nil, invalidf(hint, "the printer preset %q was not found", printerName)
 		}
 		return nil, err
 	}

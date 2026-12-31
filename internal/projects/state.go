@@ -3,19 +3,26 @@ package projects
 import (
 	"fmt"
 	"image/color"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/sairaph/creality-slicer-mcp/internal/domain"
 	"github.com/sairaph/creality-slicer-mcp/internal/mesh"
 	"github.com/sairaph/creality-slicer-mcp/internal/profiles"
 	"github.com/sairaph/creality-slicer-mcp/internal/render"
 	"github.com/sairaph/creality-slicer-mcp/internal/threemf"
 )
 
-// K2Model is the printer_model of the K2 Combo family the tools target.
-const K2Model = "Creality K2"
+// testedModels are the printer_model values the tools are tested with; a
+// project for another printer gets a warning.
+var testedModels = []string{domain.DefaultPrinterModel, "Creality K2 Plus"}
+
+func testedModel(model string) bool {
+	return slices.ContainsFunc(testedModels, func(m string) bool { return strings.EqualFold(m, model) })
+}
 
 // FilamentInfo is one filament slot.
 type FilamentInfo struct {
@@ -603,10 +610,10 @@ func (h *handle) warnings(in *Info, geo geometry) []Warning {
 		add("painted", "painted data (supports, seams, colours) on: %s; the tools keep it but cannot edit it", strings.Join(in.Painted, ", "))
 	}
 	if pin, err := h.presets(); err == nil {
-		if m := pin.Printer.String("printer_model"); m != "" && !strings.EqualFold(m, K2Model) {
-			add("other_printer", "the printer %q is not a %s: only the K2 Combo is tested", pin.Printer.Name, K2Model)
+		if m := pin.Printer.String("printer_model"); m != "" && !testedModel(m) {
+			add("other_printer", "the printer %q is not a Creality K2 or K2 Plus: only those are tested", pin.Printer.Name)
 		}
-		if len(valElems(presetVal(pin.Printer.Values["printer_nozzle_types"]))) > 0 {
+		if strings.TrimSpace(strings.Join(pin.Printer.List("printer_nozzle_types"), "")) != "" {
 			add("typed_nozzles", "the printer %q has a separate set of values per nozzle type, which these tools do not write: Creality Print 8.0 refuses the project (exit code -6); slice for this printer in the app", pin.Printer.Name)
 		}
 		if ok, _ := profiles.Compatible(pin.Printer, pin.Process); !ok {

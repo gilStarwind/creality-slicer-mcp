@@ -17,10 +17,6 @@ import (
 	"github.com/sairaph/creality-slicer-mcp/internal/slicer"
 )
 
-// k2Printer is the printer preset the profile and drift checks look at: the
-// K2 family's default and the one every K2 Combo user has.
-const k2Printer = "Creality K2 0.4 nozzle"
-
 // catalogVersion is the settings catalog the server ships.
 const catalogVersion = "7.2.1"
 
@@ -101,6 +97,16 @@ func (c *creality) install(ctx context.Context) (slicer.Install, error) {
 		c.in, c.err = c.deps.Detect(ctx, cmd)
 	})
 	return c.in, c.err
+}
+
+// printer is the default printer preset, which the profile and drift checks
+// look at, and whether the environment names it.
+func (c *creality) printer() (name string, set bool) {
+	s, err := c.deps.Settings()
+	if err != nil {
+		return domain.DefaultPrinter, false // a bad value is SettingsCheck's failure
+	}
+	return s.DefaultPrinter(), s.Printer != ""
 }
 
 // usable returns the install when it was found, or the Warn result saying why
@@ -188,7 +194,8 @@ func (c *creality) openProfiles(in slicer.Install) (Profiles, error) {
 	})
 }
 
-// profilesCheck counts the K2 presets the installed bundle offers.
+// profilesCheck counts the presets the installed bundle offers for the default
+// printer.
 type profilesCheck struct{ c *creality }
 
 func (profilesCheck) Name() string { return "Profiles" }
@@ -202,13 +209,19 @@ func (k profilesCheck) Run(ctx context.Context) doctor.Result {
 	if err != nil {
 		return doctor.Result{Name: k.Name(), Status: doctor.Warn, Detail: "the preset bundle cannot be read: " + err.Error() + "; presets and slicing settings are unavailable"}
 	}
-	filter := profiles.Filter{Printer: k2Printer}
+	printer, set := k.c.printer()
+	if set {
+		if _, err := store.Get(profiles.TypePrinter, printer); err != nil {
+			return doctor.Result{Name: k.Name(), Status: doctor.Warn, Detail: fmt.Sprintf("the default printer %q (from %s) is not among the installed presets; use the exact name of a printer preset, such as %q", printer, domain.EnvPrinter, domain.DefaultPrinter)}
+		}
+	}
+	filter := profiles.Filter{Printer: printer}
 	procs, perr := store.List(profiles.TypeProcess, filter)
 	fils, ferr := store.List(profiles.TypeFilament, filter)
 	if perr != nil || ferr != nil {
 		return doctor.Result{Name: k.Name(), Status: doctor.Warn, Detail: fmt.Sprintf("listing presets failed: %v", errors2(perr, ferr))}
 	}
-	detail := fmt.Sprintf("%d process and %d filament presets for %s (bundle version %s)", len(procs), len(fils), k2Printer, in.ProfileVersion)
+	detail := fmt.Sprintf("%d process and %d filament presets for %s (bundle version %s)", len(procs), len(fils), printer, in.ProfileVersion)
 	if len(procs) == 0 || len(fils) == 0 {
 		return doctor.Result{Name: k.Name(), Status: doctor.Warn, Detail: detail + "; expected some of each"}
 	}
@@ -251,11 +264,8 @@ func (k tooltipCheck) Run(ctx context.Context) doctor.Result {
 	return doctor.Result{Name: k.Name(), Status: doctor.OK, Detail: detail}
 }
 
-// k2Model is the printer model whose presets the drift check reads.
-const k2Model = "Creality K2"
-
-// driftCheck finds keys the installed K2 presets set that the shipped catalog
-// does not know: the app moved on since the catalog was made.
+// driftCheck finds keys the installed presets of the default printer's model
+// set that the shipped catalog does not know: the app moved on since the catalog was made.
 type driftCheck struct{ c *creality }
 
 func (driftCheck) Name() string { return "Settings catalog" }
@@ -273,17 +283,24 @@ func (k driftCheck) Run(ctx context.Context) doctor.Result {
 	if err != nil {
 		return doctor.Result{Name: k.Name(), Status: doctor.Warn, Detail: "not checked: the preset bundle cannot be read: " + err.Error()}
 	}
-	keys, err := store.KeysSetBy(k2Model)
+	model := domain.DefaultPrinterModel
+	if printer, set := k.c.printer(); set {
+		p, err := store.Get(profiles.TypePrinter, printer)
+		if model = p.String("printer_model"); err != nil || model == "" {
+			return doctor.Result{Name: k.Name(), Status: doctor.Warn, Detail: fmt.Sprintf("not checked: the default printer %q (from %s) is not among the installed presets", printer, domain.EnvPrinter)}
+		}
+	}
+	keys, err := store.KeysSetBy(model)
 	if err != nil {
 		return doctor.Result{Name: k.Name(), Status: doctor.Warn, Detail: "not checked: " + err.Error()}
 	}
 	if len(keys) == 0 {
-		return doctor.Result{Name: k.Name(), Status: doctor.Warn, Detail: "not checked: no " + k2Model + " presets were found"}
+		return doctor.Result{Name: k.Name(), Status: doctor.Warn, Detail: "not checked: no " + model + " presets were found"}
 	}
 	unknown := cat.UnknownKeys(keys)
 	if len(unknown) == 0 {
 		return doctor.Result{Name: k.Name(), Status: doctor.OK,
-			Detail: fmt.Sprintf("catalog %s knows all %d settings the installed %s presets set", cat.Version, len(keys), k2Model)}
+			Detail: fmt.Sprintf("catalog %s knows all %d settings the installed %s presets set", cat.Version, len(keys), model)}
 	}
 	shown := unknown[:min(len(unknown), maxDriftKeys)]
 	detail := fmt.Sprintf("the installed app (%s) sets %d setting(s) that catalog %s does not know: %s",

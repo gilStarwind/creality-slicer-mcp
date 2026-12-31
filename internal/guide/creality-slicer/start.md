@@ -1,6 +1,6 @@
 # Start: from a model to G-code
 
-The shortest safe path for a Creality K2 or K2 Combo with the installed Creality Print (7.2, 7.3 or 8.0; 8.0 and 7.3 are preferred and need nothing extra from you or the user). Every step is one tool call.
+The shortest safe path for a Creality K2, K2 Combo or K2 Plus with the installed Creality Print (7.2, 7.3 or 8.0; 8.0 and 7.3 are preferred and need nothing extra from you or the user). Every step is one tool call.
 
 ## 1. Check the installation
 
@@ -14,7 +14,7 @@ New project from a mesh:
 {"name": "bracket", "filaments": [{"preset": "Hyper PLA @Creality K2 0.4 nozzle", "colour": "#FFFFFF"}]}
 ```
 
-Send that to create_project. The printer defaults to `Creality K2 0.4 nozzle` and the process to the printer's default (`0.20mm Standard`). At least one filament with a `#RRGGBB` colour is required. On a K2 Combo the recommended flow is: get_filaments on creality-k2-mcp, then create_project with `spools` (the slots as reported) instead of `filaments`, then the steps below, then slice_project, whose reply carries a `slot_map` for start_print (see `multicolor-cfs`). Use list_presets (type `filament`, `filament_type` "PLA") to find exact preset names.
+Send that to create_project. The printer defaults to the default printer of get_slicer_status (`Creality K2 0.4 nozzle` unless the user set another; for a K2 Plus see `k2-plus`) and the process to the printer's default (`0.20mm Standard`). At least one filament with a `#RRGGBB` colour is required. With a CFS the recommended flow is: get_filaments on creality-k2-mcp, then create_project with `spools` (the slots as reported) instead of `filaments`, then the steps below, then slice_project, whose reply carries a `slot_map` for start_print (see `multicolor-cfs`). Use list_presets (type `filament`, `filament_type` "PLA") to find exact preset names.
 
 To look at the result in Creality Print without leaving the flow, call open_in_app (see `gui-handoff`). Existing project: open_project with the .3mf path (or with `into` set to a project id to replace that project's content with a file saved in the app). The file is copied; your original is untouched. The reply lists painted objects and whether the file already holds a slice.
 

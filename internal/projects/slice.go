@@ -69,6 +69,9 @@ type PlateResult struct {
 	Actions []ActionResult
 	// Multicolour is true when the G-code changes filament.
 	Multicolour bool
+	// Bed is the printable area the plate was sliced with; empty for a slice
+	// made before it was recorded.
+	Bed render.Rect
 	// PrimeTowerG and PrimeTowerS are the filament and the printing time of the
 	// prime tower (by layer, several filaments); zero without one. The time is
 	// the tower's own moves, so the real cost with the tool changes is higher.
@@ -659,6 +662,7 @@ func (s *Store) postProcess(id, projectName string, req slicer.SliceRequest, res
 				}
 			}
 		}
+		pr.Bed = bedOf(sp.Settings)
 		pr.PrimeTowerG, pr.PrimeTowerS = primeTower(file, sum)
 		pr.FlushG, pr.FlushChanges, pr.FlushEstimated = flushCost(file, sum, sp.Settings)
 		pr.PurgeWarning = snap.purgeWarning(plate, pr)

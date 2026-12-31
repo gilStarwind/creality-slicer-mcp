@@ -13,7 +13,7 @@ import (
 
 // topics23 are the topics of get_guide in 23-tools-spec.md, sorted.
 var topics23 = []string{
-	"calibration", "glossary", "gui-handoff", "k2-combo", "modifiers-and-ranges", "multi-plate",
+	"calibration", "glossary", "gui-handoff", "k2-combo", "k2-plus", "modifiers-and-ranges", "multi-plate",
 	"multicolor-cfs", "speed-vs-quality", "start", "strength", "supports", "surface-quality", "thin-features", "troubleshooting",
 }
 

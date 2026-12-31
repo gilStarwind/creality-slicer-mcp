@@ -26,6 +26,7 @@ type fakeProfiles struct {
 	keys              []string // KeysSetBy result
 	keysErr           error
 	modelAsked        string
+	filter            profiles.Filter // of the last List
 }
 
 func (f *fakeProfiles) KeysSetBy(model string) ([]string, error) {
@@ -33,7 +34,8 @@ func (f *fakeProfiles) KeysSetBy(model string) ([]string, error) {
 	return f.keys, f.keysErr
 }
 
-func (f *fakeProfiles) List(t profiles.Type, _ profiles.Filter) ([]profiles.Descriptor, error) {
+func (f *fakeProfiles) List(t profiles.Type, flt profiles.Filter) ([]profiles.Descriptor, error) {
+	f.filter = flt
 	if f.listErr != nil {
 		return nil, f.listErr
 	}
@@ -87,8 +89,8 @@ func newFixture() *fixture {
 			process:  make([]profiles.Descriptor, 8),
 			filament: make([]profiles.Descriptor, 47),
 			presets: map[string]profiles.Preset{
-				"printer/" + k2Printer: {Values: map[string]any{
-					"layer_height_placeholder": "x", "nozzle_diameter": []string{"0.4"}, "name": k2Printer,
+				"printer/" + domain.DefaultPrinter: {Values: map[string]any{
+					"layer_height_placeholder": "x", "nozzle_diameter": []string{"0.4"}, "name": domain.DefaultPrinter,
 					"default_print_profile": "0.20mm Standard", "default_filament_profile": "Hyper PLA",
 				}},
 				"process/0.20mm Standard": {Values: map[string]any{"layer_height": "0.2", "wall_loops": "2", "inherits": "x"}},
@@ -99,7 +101,7 @@ func newFixture() *fixture {
 		dirEntries: 14,
 	}
 	// A key the catalog knows stands for the printer's own settings.
-	delete(f.store.presets["printer/"+k2Printer].Values, "layer_height_placeholder")
+	delete(f.store.presets["printer/"+domain.DefaultPrinter].Values, "layer_height_placeholder")
 	f.deps = Deps{
 		Settings: func() (domain.Settings, error) { return f.settings, nil },
 		Detect: func(_ context.Context, cmd string) (slicer.Install, error) {
@@ -246,7 +248,7 @@ func TestAppDataFolder(t *testing.T) {
 
 func TestProfilesCountsTheK2Presets(t *testing.T) {
 	f := newFixture()
-	want(t, f.run(t, "Profiles"), doctor.OK, "8 process and 47 filament presets", k2Printer, "26.08.29.19")
+	want(t, f.run(t, "Profiles"), doctor.OK, "8 process and 47 filament presets", domain.DefaultPrinter, "26.08.29.19")
 	wantInstall := filepath.Join(f.install.Dir, "resources", "profiles")
 	if f.gotRoots.InstallProfiles != wantInstall || f.gotRoots.DataDir != f.install.DataDir || f.gotRoots.Bundle != f.install.ProfileRoot {
 		t.Errorf("roots = %+v", f.gotRoots)
@@ -287,8 +289,8 @@ func TestSettingDescriptionCoverage(t *testing.T) {
 func TestCatalogDrift(t *testing.T) {
 	f := newFixture()
 	want(t, f.run(t, "Settings catalog"), doctor.OK, "catalog "+catalogVersion, "knows all 4 settings")
-	if f.store.modelAsked != k2Model {
-		t.Errorf("KeysSetBy asked for %q, want %q", f.store.modelAsked, k2Model)
+	if f.store.modelAsked != domain.DefaultPrinterModel {
+		t.Errorf("KeysSetBy asked for %q, want %q", f.store.modelAsked, domain.DefaultPrinterModel)
 	}
 
 	f.store.keys = append(f.store.keys, "new_printer_key", "new_filament_key", "new_process_key")
@@ -355,4 +357,24 @@ func TestCatalogFollowsTheInstalledVersion(t *testing.T) {
 	if f.catVersion != "7.3.0" {
 		t.Errorf("catalog requested for version %q, want 7.3.0", f.catVersion)
 	}
+}
+
+func TestDefaultPrinterSetting(t *testing.T) {
+	const plus = "Creality K2 Plus 0.4 nozzle"
+	f := newFixture()
+	f.settings.Printer = plus
+	f.store.presets["printer/"+plus] = profiles.Preset{Values: map[string]any{"printer_model": "Creality K2 Plus"}}
+	want(t, f.run(t, "Profiles"), doctor.OK, "8 process and 47 filament presets", plus)
+	if f.store.filter.Printer != plus {
+		t.Errorf("presets listed for %q", f.store.filter.Printer)
+	}
+	want(t, f.run(t, "Settings catalog"), doctor.OK, "the installed Creality K2 Plus presets")
+	if f.store.modelAsked != "Creality K2 Plus" {
+		t.Errorf("KeysSetBy asked for %q", f.store.modelAsked)
+	}
+
+	f = newFixture()
+	f.settings.Printer = "K2 Plus"
+	want(t, f.run(t, "Profiles"), doctor.Warn, `"K2 Plus"`, domain.EnvPrinter, "is not among the installed presets")
+	want(t, f.run(t, "Settings catalog"), doctor.Warn, "not checked", `"K2 Plus"`, domain.EnvPrinter)
 }

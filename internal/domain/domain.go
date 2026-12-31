@@ -40,6 +40,16 @@ const (
 	// screenshots out of the replies of the tools that change a project;
 	// get_view still draws.
 	EnvOnlyTextFeedback = "CREALITY_SLICER_MCP_ONLY_TEXT_FEEDBACK"
+	// EnvPrinter names the printer preset used where none is given, such as
+	// "Creality K2 Plus 0.4 nozzle". Unset means DefaultPrinter.
+	EnvPrinter = "CREALITY_SLICER_MCP_PRINTER"
+)
+
+// DefaultPrinter is the printer preset used when EnvPrinter is unset, and
+// DefaultPrinterModel its printer_model.
+const (
+	DefaultPrinter      = "Creality K2 0.4 nozzle"
+	DefaultPrinterModel = "Creality K2"
 )
 
 // DefaultHTTPAddr is the listen address of the http transport when ADDR is unset.
@@ -133,6 +143,20 @@ type Settings struct {
 	// OnlyTextFeedback is CREALITY_SLICER_MCP_ONLY_TEXT_FEEDBACK: no automatic
 	// screenshots in the replies of the changing tools (default false).
 	OnlyTextFeedback bool
+	// Printer is the printer preset of CREALITY_SLICER_MCP_PRINTER, empty when
+	// it is unset. Whether the preset exists is only known once Creality Print
+	// is read: the doctor, the status and the tools that need it report a name
+	// that is not installed.
+	Printer string
+}
+
+// DefaultPrinter is the printer preset used where none is named: Printer, or
+// the constant DefaultPrinter when it is unset.
+func (s Settings) DefaultPrinter() string {
+	if s.Printer != "" {
+		return s.Printer
+	}
+	return DefaultPrinter
 }
 
 // SettingsFromEnv reads Settings from the environment. A bad value returns an
@@ -164,6 +188,7 @@ func SettingsFromEnv() (Settings, error) {
 			return s, fmt.Errorf("%s: %q is not 1 or 0 (true, false, yes, no, on, off also work)", EnvOnlyTextFeedback, v)
 		}
 	}
+	s.Printer = strings.TrimSpace(os.Getenv(EnvPrinter))
 	if v := strings.TrimSpace(os.Getenv(EnvCmd)); v != "" {
 		resolved, err := ResolveCmd(v)
 		if err != nil {

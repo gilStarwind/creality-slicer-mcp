@@ -45,7 +45,7 @@ A whole part at high density is slow and heavy. Instead, keep the project settin
 
 ## Material matters more than settings
 
-PLA is stiff and brittle, PETG tougher and slightly flexible, ABS strong but prone to warp without a chamber. Choose the filament preset for the job before tuning infill (see `k2-combo`). Carbon-fibre types stiffen but still split between layers.
+PLA is stiff and brittle, PETG tougher and slightly flexible, ABS strong but prone to warp without a chamber. Choose the filament preset for the job before tuning infill (see `k2-combo` or `k2-plus`). Carbon-fibre types stiffen but still split between layers.
 
 ## Check the result
 

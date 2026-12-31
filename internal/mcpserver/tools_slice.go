@@ -735,7 +735,10 @@ func layerMoves(path string, layer int, z float64) (layerSet, error) {
 }
 
 func layerOptions(p projects.PlateResult, title string) rend.LayerOptions {
-	opts := rend.LayerOptions{Title: title, Bed: rend.DefaultBed}
+	opts := rend.LayerOptions{Title: title, Bed: p.Bed}
+	if p.Bed.Empty() {
+		opts.Bed = rend.DefaultBed
+	}
 	for _, t := range p.Tools {
 		for len(opts.ToolColours) <= t.Tool {
 			opts.ToolColours = append(opts.ToolColours, color.NRGBA{})

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	"github.com/sairaph/creality-slicer-mcp/internal/applaunch"
@@ -19,15 +20,14 @@ import (
 // catalogVersion is the embedded settings catalog the tools describe.
 const catalogVersion = "7.2.1"
 
-// k2Model is the printer model whose presets the catalog drift check reads.
-const k2Model = "Creality K2"
-
 // maxDriftKeys is how many drifting keys a status body lists.
 const maxDriftKeys = 10
 
-// The K2 presets whose values are shown as "K2 default" in search results.
+// The presets whose values are shown as "K2 default" in search results while
+// the default printer is domain.DefaultPrinter; for another one they are the
+// printer preset's own default process and filament.
 const (
-	k2Printer  = "Creality K2 0.4 nozzle"
+	k2Printer  = domain.DefaultPrinter
 	k2Process  = "0.20mm Standard @Creality K2 0.4 nozzle"
 	k2Filament = "CR-PLA @Creality K2 0.4 nozzle"
 )
@@ -120,8 +120,9 @@ type ProjectBackend struct {
 	Jobs  *slicer.Jobs
 }
 
-// realProjects builds the production projects layer.
-func realProjects(in slicer.Install, ps ProfileStore, cat *catalog.Catalog) (ProjectBackend, error) {
+// realProjects builds the production projects layer; printer is the printer
+// preset of a project that names none.
+func realProjects(in slicer.Install, ps ProfileStore, cat *catalog.Catalog, printer string) (ProjectBackend, error) {
 	real, ok := ps.(*profiles.Store)
 	if !ok {
 		return ProjectBackend{}, fmt.Errorf("the projects layer needs the installed preset bundle")
@@ -130,7 +131,7 @@ func realProjects(in slicer.Install, ps ProfileStore, cat *catalog.Catalog) (Pro
 	if err != nil {
 		return ProjectBackend{}, err
 	}
-	cfg := projects.Config{Root: root, Install: in, Profiles: real, Catalog: cat}
+	cfg := projects.Config{Root: root, Install: in, Profiles: real, Catalog: cat, DefaultPrinter: printer}
 	var jobs *slicer.Jobs
 	if in.Supported {
 		runner, err := slicer.NewRunner(in, cat.CLIFlag)
@@ -183,7 +184,9 @@ func (d Deps) withDefaults(cfg Config) Deps {
 		d.ProjectsDir = domain.ProjectsDir
 	}
 	if d.NewProjects == nil {
-		d.NewProjects = realProjects
+		d.NewProjects = func(in slicer.Install, ps ProfileStore, cat *catalog.Catalog) (ProjectBackend, error) {
+			return realProjects(in, ps, cat, cfg.Settings.DefaultPrinter())
+		}
 	}
 	if d.Launcher == nil {
 		d.Launcher = applaunch.Real{}
@@ -203,10 +206,12 @@ func (e errNoInstall) Error() string {
 }
 
 // env is the lazily loaded state behind the tools: the detected install, the
-// catalog with its texts, the profile store and the K2 default values. All of
+// catalog with its texts, the profile store and the default preset values. All of
 // it is loaded on first use and dropped again by refresh.
 type env struct {
 	deps Deps
+	// printer is the printer preset used where none is named.
+	printer string
 
 	mu sync.Mutex
 	// gen counts refreshes. A lazy loader reads it before it reads the install
@@ -220,13 +225,13 @@ type env struct {
 	catDone   bool
 	textsErr  error
 	store     ProfileStore
-	defaults  *k2Defaults
+	defaults  *presetDefaults
 	defaultsD bool
 	backend   *ProjectBackend
 	retired   []ProjectBackend // backends replaced by a refresh that still have jobs
 }
 
-func newEnv(d Deps) *env { return &env{deps: d} }
+func newEnv(d Deps, printer string) *env { return &env{deps: d, printer: printer} }
 
 // install returns the detected install; refresh re-detects and drops what was
 // loaded from the old one.
@@ -437,14 +442,16 @@ func (e *env) stopJobs() {
 	}
 }
 
-// k2Defaults are the flattened K2 presets that supply the "K2 default"
-// column; a preset that cannot be read is nil.
-type k2Defaults struct {
-	printer, process, filament *profiles.Preset
+// presetDefaults are the flattened presets of the default printer that supply
+// the default column of search_settings; a preset that cannot be read is nil.
+type presetDefaults struct {
+	printerName, processName, filamentName string
+	printer, process, filament             *profiles.Preset
 }
 
-// k2 returns the K2 default presets, or nil when no store is available.
-func (e *env) k2(ctx context.Context) *k2Defaults {
+// presetDefaults returns the presets of the default printer, or nil when no
+// store is available or none of them is installed.
+func (e *env) presetDefaults(ctx context.Context) *presetDefaults {
 	st, err := e.profileStore(ctx)
 	if err != nil {
 		return nil
@@ -460,15 +467,27 @@ func (e *env) k2(ctx context.Context) *k2Defaults {
 	if current {
 		e.defaultsD = true
 	}
-	d := &k2Defaults{}
 	get := func(t profiles.Type, name string) *profiles.Preset {
+		if name == "" {
+			return nil
+		}
 		p, err := st.Get(t, name)
 		if err != nil {
 			return nil
 		}
 		return &p
 	}
-	d.printer, d.process, d.filament = get(profiles.TypePrinter, k2Printer), get(profiles.TypeProcess, k2Process), get(profiles.TypeFilament, k2Filament)
+	d := &presetDefaults{printerName: e.printer, printer: get(profiles.TypePrinter, e.printer)}
+	switch {
+	case e.printer == k2Printer:
+		d.processName, d.filamentName = k2Process, k2Filament
+	case d.printer != nil:
+		d.processName = d.printer.String("default_print_profile")
+		if names := d.printer.List("default_filament_profile"); len(names) > 0 {
+			d.filamentName = names[0]
+		}
+	}
+	d.process, d.filament = get(profiles.TypeProcess, d.processName), get(profiles.TypeFilament, d.filamentName)
 	if d.printer == nil && d.process == nil && d.filament == nil {
 		return nil
 	}
@@ -478,9 +497,41 @@ func (e *env) k2(ctx context.Context) *k2Defaults {
 	return d
 }
 
-// value returns the K2 preset value of an option: the string form of its value
-// in the preset of its type, and false when no K2 preset sets it.
-func (d *k2Defaults) value(o *catalog.Option) (string, bool) {
+// names lists the presets that were read, for the note under the results.
+func (d *presetDefaults) names() string {
+	var out []string
+	for _, p := range []struct {
+		name string
+		read bool
+	}{{d.printerName, d.printer != nil}, {d.processName, d.process != nil}, {d.filamentName, d.filament != nil}} {
+		if p.read {
+			out = append(out, "`"+p.name+"`")
+		}
+	}
+	if len(out) < 2 {
+		return strings.Join(out, "")
+	}
+	return strings.Join(out[:len(out)-1], ", ") + " and " + out[len(out)-1]
+}
+
+// printerModel is the printer_model of the default printer's preset. It is
+// empty when a configured printer is not installed; the built-in default is
+// known without its preset.
+func (e *env) printerModel(st ProfileStore) string {
+	if p, err := st.Get(profiles.TypePrinter, e.printer); err == nil {
+		if m := p.String("printer_model"); m != "" {
+			return m
+		}
+	}
+	if e.printer == domain.DefaultPrinter {
+		return domain.DefaultPrinterModel
+	}
+	return ""
+}
+
+// value returns the default printer's value of an option: the string form of its
+// value in the preset of its type, and false when no preset sets it.
+func (d *presetDefaults) value(o *catalog.Option) (string, bool) {
 	if d == nil {
 		return "", false
 	}

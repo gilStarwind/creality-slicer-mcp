@@ -128,6 +128,9 @@ func (b *realBackend) Status(ctx context.Context, refresh bool) (appui.Status, e
 		}
 		st.Problems = append(st.Problems, fmt.Sprintf("This version cannot slice (%s). Install Creality Print 8.0, 7.3 or 7.2.", strings.TrimRight(reason, ".")))
 	}
+	if info.DefaultPrinterMissing {
+		st.Problems = append(st.Problems, fmt.Sprintf("The default printer %q is not among the installed presets. Set %s to the exact name of a printer preset.", info.DefaultPrinter, domain.EnvPrinter))
+	}
 	if len(info.Drift) > 0 {
 		shown := info.Drift[:min(len(info.Drift), maxProblemKeys)]
 		keys := strings.Join(shown, ", ")
