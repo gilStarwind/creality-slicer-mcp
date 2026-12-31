@@ -12,7 +12,7 @@ manage_plates does all plate work:
 
 `action` is `add`, `remove`, `rename`, `lock`, `unlock` or `set`. Removing a plate that still holds objects is refused: move or remove the objects first.
 
-Put an object on a plate with add_model (`plate`) or update_object (`plate`). If an object does not fit, add_model says so and suggests another plate or a smaller scale.
+Put an object on a plate with add_model (`plate`) or update_object (`plate`). If an object does not fit, add_model says so and suggests another plate or a smaller scale. It never moves what is on the plate already.
 
 ## Per-plate settings
 
@@ -30,7 +30,14 @@ Pick the bed surface that the filament allows: a filament not permitted on a pla
 
 slice_project with `plate` 0 slices every plate; `plate` N slices one. The result lists one G-code file per plate, named `plate_N.gcode` in the project folder, with the summary of each. Send them to the printer one at a time: each has its own `upload_name` in the handoff.
 
-`arrange` true makes the tools re-pack the objects of the plate and save the new positions in the project. The plate lock is ignored by it: `lock` only marks the plate for the app, which skips locked plates when it arranges. Keep a finished layout by not asking for `arrange`.
+`arrange` true makes the tools re-pack the objects of the plate and save the new positions in the project. They keep 5 mm between objects and 10 mm to the bed edge:
+
+1. Side by side, each object as a box. Nothing is turned.
+2. Only when that does not fit: by outline, so small parts go into notches and holes of larger ones, and at last turned about Z in steps of 90 or 15 degrees. The reply names every turned object. Give add_model a `rotation` to keep new copies as they are; `arrange` may turn any object, so check a layer line direction or seam side that matters.
+
+Outlines are not used when printing `by object`, and an object with supports, a raft or its own skirt keeps its whole box. Switch those on before you arrange: check_project warns when they are added to a plate that is packed already. In a mesh with missing faces holes count as filled. When you open such a plate in the app it may say that an object is too close to others: it compares shapes without their notches and holes. The slicer still slices the plate. Parts inside each other are harder to take off the bed.
+
+The plate lock is ignored by `arrange`: `lock` only marks the plate for the app, which skips locked plates when it arranges. Keep a finished layout by not asking for `arrange`.
 
 ```json
 {"project": "kit", "action": "lock", "plate": 1}

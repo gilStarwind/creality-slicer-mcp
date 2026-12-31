@@ -421,7 +421,7 @@ func TestEveryWarningIsAProblemOrANote(t *testing.T) {
 	notes := map[string]bool{
 		"layer_height_profile": true, "prime_tower": true, "stale_slice": true, "painted": true, "other_printer": true, "newer_file": true,
 		"missing_preset": true, "incompatible_presets": true, // the project file holds the settings: it slices
-		"above_bed": true, "below_bed": true, "tower_near": true, "action_between_layers": true, "empty_plate": true, "not_printable": true, "overlap_not_checked": true,
+		"above_bed": true, "below_bed": true, "tower_near": true, "action_between_layers": true, "empty_plate": true, "not_printable": true, "overlap_not_checked": true, "packed_without_room": true,
 	}
 	codeRE := regexp.MustCompile(`(?:\badd\(|\baddAt\([^"]*|Code: |c, text = )"([a-z0-9_]+)"`)
 	seen := map[string]bool{}

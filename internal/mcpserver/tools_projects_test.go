@@ -730,3 +730,31 @@ func TestRepliesNoteAddedLayerHeightAndMovedObjects(t *testing.T) {
 	slice := pf.ok(t, "slice_project", map[string]any{"project": id, "arrange": true})
 	contains(t, "moved", bodyOf(slice), "Objects moved by arrange or orient", "part")
 }
+
+// ellSTL is an L of 80 x 60 mm: 16 fit on the K2 bed, and only turned.
+func ellSTL(t *testing.T) string {
+	t.Helper()
+	m := mesh.Box(80, 15, 3).Transformed(mesh.Translate(40, 7.5, 1.5))
+	m.Append(mesh.Box(15, 45, 3).Transformed(mesh.Translate(7.5, 37.5, 1.5)))
+	p := filepath.Join(t.TempDir(), "ell.stl")
+	if err := os.WriteFile(p, mesh.WriteBinarySTL(m), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestRepliesNameTurnedObjects(t *testing.T) {
+	pf := newProjFixture(t)
+	path := ellSTL(t)
+	// A rotation that was given is kept, zero included.
+	id := pf.create(t, "Kept")
+	e := pf.errText(t, "add_model", map[string]any{"project": id, "path": path, "copies": 16, "rotation": []float64{0, 0, 0}})
+	contains(t, "refusal", e, "do not all fit", "leave rotation out")
+	contains(t, "add_model", pf.ok(t, "add_model", map[string]any{"project": id, "path": path, "copies": 16, "include_screenshot": false}), "turned about Z")
+	// arrange names each one.
+	id = pf.create(t, "Arranged")
+	for i := 0; i < 16; i++ {
+		pf.ok(t, "add_model", map[string]any{"project": id, "path": path, "name": "ell" + strconv.Itoa(i), "position": []float64{130, 130}, "include_screenshot": false})
+	}
+	contains(t, "arrange", bodyOf(pf.ok(t, "slice_project", map[string]any{"project": id, "arrange": true})), "degrees about Z (counterclockwise from above) so that everything fits")
+}
