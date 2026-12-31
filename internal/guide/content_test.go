@@ -80,7 +80,7 @@ func TestSkillIndexListsEveryTopic(t *testing.T) {
 // few extra words below.
 var guideTools = []string{
 	"get_slicer_status", "get_guide", "search_settings", "describe_setting", "browse_settings",
-	"list_presets", "get_preset", "create_project", "open_project", "list_projects", "get_project",
+	"list_presets", "get_preset", "create_project", "create_calibration", "open_project", "list_projects", "get_project",
 	"add_model", "update_object", "remove_object", "update_settings", "set_presets", "add_modifier",
 	"set_height_ranges", "set_layer_actions", "manage_plates", "export_project", "delete_project", "duplicate_project", "undo_change", "check_project",
 	"slice_project", "compare_slices", "get_slice_status", "get_slice_report", "get_view", "remove_part", "open_in_app", "group_objects", "analyze_toolpaths",
@@ -96,6 +96,7 @@ var guideParams = []string{
 	"shape", "size", "ranges", "from_z", "to_z", "actions", "action", "overwrite", "confirm", "arrange",
 	"orient", "overrides", "variants", "list", "revision", "background", "timeout", "thumbnails", "job_id", "cancel", "section", "layer",
 	"spools", "into", "mode", "slot", "catalog_id", "material", "status", "color_by", "lay_flat", "colour", "filament", "scale", "focus", "view_name", "include_screenshot", "show_parts", "show_labels", "show_ranges", "hide", "isolate", "width", "height",
+	"test", "start", "end", "step", "results", "max_flow",
 	// creality-k2-mcp parameters (23 section 8).
 	"slot_map", "self_test", "object_name", "confirm_token",
 }

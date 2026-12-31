@@ -11,7 +11,7 @@ Creality Print 7.2, 7.3 or 8.0. Some jobs exist only in the app. Do not promise 
 - Auto orientation beyond a simple lay-flat (update_object with `lay_flat` covers the simple case).
 - Visual checks: rotating the 3D preview, inspecting travel moves.
 - Sending to the printer through the app, and its AI features (they need an account and internet).
-- Calibration test prints (see `calibration`).
+- Retraction and VFA test prints (the other tests: see `calibration`).
 
 Painting already in a project is kept: it travels inside the file. The tools list painted objects (get_project shows `painted`) but never parse or edit the painted data.
 

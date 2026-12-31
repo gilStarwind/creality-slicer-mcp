@@ -42,7 +42,7 @@ Written for Creality Print 7.2, 7.3 or 8.0 and the K2 family. Call the tools by 
 | `speed-vs-quality` | Trading time for quality |
 | `modifiers-and-ranges` | Per-object, per-part and per-height settings |
 | `multi-plate` | Several plates in one project |
-| `calibration` | What the app and the printer can calibrate |
+| `calibration` | Test prints to tune a filament, and how to use the results |
 | `troubleshooting` | Exit codes, crashes, common mistakes |
 | `gui-handoff` | Work that needs the Creality Print window |
 | `glossary` | Terms, one line each; ask get_guide for a term |

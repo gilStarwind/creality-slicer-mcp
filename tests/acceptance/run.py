@@ -57,6 +57,7 @@ NEEDED = {
     "describe_setting": ["key"],
     "search_settings": ["query"],
     "create_project": ["name", "printer", "process", "filaments", "spools", "bed_type"],
+    "create_calibration": ["test", "filament", "start", "end", "step", "results", "name", "printer"],
     "add_model": ["project", "path", "filament", "name", "position", "copies", "scale"],
     "update_settings": ["project", "scope", "values"],
     "set_presets": ["project", "printer", "process", "filaments"],
@@ -68,7 +69,7 @@ NEEDED = {
     "delete_project": ["project", "confirm"],
 }
 # Tools whose absence skips only the scenarios that need them.
-OPTIONAL_TOOLS = {"set_layer_actions", "get_slice_status", "search_settings", "manage_plates"}
+OPTIONAL_TOOLS = {"create_calibration", "set_layer_actions", "get_slice_status", "search_settings", "manage_plates"}
 
 
 # --------------------------------------------------------------------------
@@ -1680,6 +1681,170 @@ def sc_fans(ctx):
             r = ctx.call("search_settings", query=q, level="all")
             lines = [ln.strip() for ln in r.body.split("\n") if "|" in ln][:8] if r.ok else []
             ctx.note("search_settings '%s': %s" % (q, " || ".join(lines) if lines else ("refused " + r.code if r.is_error else "no rows")))
+
+
+# --------------------------------------------------------------------------
+# [calibration]
+# --------------------------------------------------------------------------
+
+
+def wall_moves(path, purges=None):
+    """Extruding moves of a G-code file as dicts: z (layer top), kind (;TYPE:), obj, len, vol (mm3), speed (mm/s),
+    temp and pa: the values the last M104/M109 and SET_PRESSURE_ADVANCE set before the move.
+    purges, a list, takes the mm3/s of every purge in place before the print."""
+    x = y = f = z = 0.0
+    kind = obj = temp = pa = None
+    rel = False
+    area = 3.14159265 * 1.75 ** 2 / 4
+    out = []
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        for ln in fh:
+            ln = ln.strip()
+            if ln.startswith(";TYPE:"):
+                kind = ln[6:]
+            elif ln.startswith(";Z:"):
+                z = float(ln[3:])
+            elif ln.startswith("EXCLUDE_OBJECT_START"):
+                obj = ln.split("NAME=")[-1]
+            elif ln.startswith("SET_PRESSURE_ADVANCE"):
+                pa = float(re.search(r"ADVANCE=([\d.]+)", ln).group(1))
+            elif re.match(r"M10[49] ", ln):
+                temp = first_num(ln.split("S", 1)[-1])
+            elif ln in ("G90", "G91"):
+                rel = ln == "G91"
+            elif re.match(r"G[0-3] ", ln):
+                a = {w[0]: float(w[1:]) for w in ln.split(";")[0].split()[1:] if re.match(r"^[A-Z]-?[\d.]+$", w)}
+                nx = a.get("X", 0 if rel else x) + (x if rel else 0)
+                ny = a.get("Y", 0 if rel else y) + (y if rel else 0)
+                f = a.get("F", f)
+                d = ((nx - x) ** 2 + (ny - y) ** 2) ** 0.5
+                if ln[1] == "1" and a.get("E", 0) > 0 and d > 0:
+                    out.append({"z": z, "kind": kind, "obj": obj, "len": d, "vol": a["E"] * area, "speed": f / 60.0,
+                                "temp": temp, "pa": pa})
+                elif purges is not None and z == 0 and a.get("E", 0) > 2 and d == 0:
+                    purges.append(area * f / 60.0)  # extruding in place: the speed is that of the filament
+                x, y = nx, ny
+    return out
+
+
+def calibration(ctx, test, **kw):
+    """Make the test for Hyper PLA (or the first PLA preset), slice it and return its bands and moves."""
+    ctx.require_tool("create_calibration")
+    pr = ctx.printer("0.4")
+    r = ctx.call("create_calibration", test=test, filament=ctx.fil(pr, "PLA")["name"], printer=pr, name=ctx.pname(test), **kw)
+    pid = r.front.get("project")
+    if r.is_error or not pid:
+        raise ScenarioFail("create_calibration failed: [%s] %s" % (r.code, r.short(300)))
+    ctx.projects.append(pid)
+    ctx.run.created.append(pid)
+    ctx.run.created_ever.add(pid)
+    ready = ctx.must("check_project", project=pid)
+    ctx.check(ready.front.get("ready") is True, "check_project: not ready: %s" % ready.short(200))
+    sr = ctx.slice_ok(pid)
+    g = sr.gcode()
+    purges = []
+    moves = wall_moves(g.path, purges)
+    r.front["purges"] = purges
+    r.front["config"] = {k: num_of(v) for k, v in re.findall(r"^; (\w+) = (.*)$", open(g.path, encoding="utf-8", errors="replace").read(), re.M)}
+    return r.front["values"], moves, r.front
+
+
+def num_of(v):
+    try:
+        return float(v.split(",")[0].strip().rstrip("%"))
+    except ValueError:
+        return v
+
+
+def line_area(width, layer):
+    """Cross section of a line as the slicer counts it, mm2."""
+    return layer * (width - layer * (1 - 3.14159265 / 4))
+
+
+def in_band(m, b):
+    return b["from_z"] + 1e-6 < m["z"] <= b["to_z"] + 1e-6
+
+
+def check_state(ctx, bands, moves, key):
+    """Every object line of a band is printed with the value of that band."""
+    for b in bands:
+        got = sorted(set(m[key] for m in moves if m["obj"] and m["kind"] and m["kind"] != "Custom" and in_band(m, b)), key=str)
+        ctx.check(got == [b["value"]], "%s at %s to %s mm is %s, expected %s" % (key, b["from_z"], b["to_z"], got, b["value"]))
+    ctx.note("%s: %d bands, %s to %s" % (key, len(bands), bands[0]["value"], bands[-1]["value"]))
+
+
+@scenario("calibration", "temperature")
+def sc_cal_temperature(ctx):
+    """Every line of each block is printed after the M104 of that block."""
+    bands, moves, _ = calibration(ctx, "temperature")
+    check_state(ctx, bands, moves, "temp")
+
+
+@scenario("calibration", "pressure-advance")
+def sc_cal_pa(ctx):
+    """Every line of each band is printed after the SET_PRESSURE_ADVANCE of that band."""
+    bands, moves, _ = calibration(ctx, "pressure_advance")
+    check_state(ctx, bands, moves, "pa")
+
+
+@scenario("calibration", "flow")
+def sc_cal_flow(ctx):
+    """The top surface of each tile extrudes its flow ratio times the cross section of the line."""
+    bands, moves, front = calibration(ctx, "flow")
+    per = {}
+    for b in bands:
+        label = b["object"].replace(" ", "_") + "_id_"
+        ms = [m for m in moves if m["kind"] == "Top surface" and (m["obj"] or "").startswith(label)]
+        ctx.check(bool(ms), "no top surface for %s" % b["object"])
+        if ms:
+            per[b["value"]] = sum(m["vol"] for m in ms) / sum(m["len"] for m in ms) / b["value"]
+    if per:
+        spread = max(per.values()) / min(per.values()) - 1
+        want = line_area(front["config"]["top_surface_line_width"], front["config"]["layer_height"])
+        mean = sum(per.values()) / len(per)
+        ctx.check(abs(mean / want - 1) < 0.02, "a flow ratio of 1 extrudes %.4f mm3 per mm, expected %.4f" % (mean, want))
+        ctx.check(spread < 0.005, "extrusion per mm does not follow the flow ratio (spread %.2f%%)" % (100 * spread))
+        ctx.note("%d tiles, mm3 per mm at ratio 1: %.4f, spread %.3f%%" % (len(per), sum(per.values()) / len(per), 100 * spread))
+
+
+@scenario("calibration", "max-flow")
+def sc_cal_max_flow(ctx):
+    """The long walls of each band extrude the stated mm3/s; the purge and the prime line stay slow."""
+    bands, moves, front = calibration(ctx, "max_flow")
+    for i, b in enumerate(bands):
+        ms = [m for m in moves if m["kind"] == "Outer wall" and m["len"] > 50 and in_band(m, b)]
+        if i == 0:
+            ms = [m for m in ms if m["z"] > 0.35]  # the first layer has its own speed
+        got = sorted(set(round(m["vol"] / m["len"] * m["speed"], 1) for m in ms))
+        ctx.check(bool(got) and all(abs(v - b["value"]) <= 0.15 for v in got),
+                  "flow at %s to %s mm is %s mm3/s, expected %s" % (b["from_z"], b["to_z"], got, b["value"]))
+    most = min(bands[0]["value"], front["preset_value"])
+    first = [m["vol"] / m["len"] * m["speed"] for m in moves if m["obj"] and m["kind"] != "Custom" and 0 < m["z"] <= front["config"]["layer_height"] + 0.01 and m["len"] > 1]
+    ctx.check(bool(first) and max(first) <= most * 1.02 + 0.05, "the first layer extrudes %.2f mm3/s, above %s" % (max(first or [0]), most))
+    purges = front["purges"]
+    ctx.check(bool(purges) and max(purges) <= front["preset_value"] * 1.01 + 0.05, "the purge runs at %s mm3/s, the preset has %s" % (purges, front["preset_value"]))
+    pre = [m["vol"] / m["len"] * m["speed"] for m in moves if m["z"] == 0]
+    ctx.check(bool(pre), "no prime line found before the first layer")
+    if pre:
+        ctx.check(max(pre) <= front["preset_value"] + 0.1, "the prime line runs at %.1f mm3/s, above the preset's %s" % (max(pre), front["preset_value"]))
+        ctx.note("prime line up to %.1f mm3/s, purge up to %.1f, first layer up to %.1f" % (max(pre), max(purges or [0]), max(first or [0])))
+    ctx.note("%d bands, %s to %s mm3/s" % (len(bands), bands[0]["value"], bands[-1]["value"]))
+
+
+@scenario("calibration", "results")
+def sc_cal_results(ctx):
+    """Results of earlier tests hold for the whole print of the next one."""
+    found = {"nozzle_temperature": 215, "filament_flow_ratio": 0.90, "filament_max_volumetric_speed": 14}
+    bands, moves, front = calibration(ctx, "pressure_advance", results=found, start=0.02, end=0.06, step=0.01)
+    check_state(ctx, bands, moves, "pa")
+    temps = sorted(set(m["temp"] for m in moves if m["obj"] and m["kind"] != "Custom"))
+    ctx.check(temps == [215], "the print runs at %s C, expected 215" % temps)
+    c = front["config"]
+    ctx.check(c["filament_max_volumetric_speed"] == 14, "the flow limit is %s, expected 14" % c["filament_max_volumetric_speed"])
+    walls = [m for m in moves if m["obj"] and m["kind"] == "Outer wall" and m["len"] > 50 and m["z"] > c["layer_height"] + 0.01]
+    want = 0.90 * line_area(c["outer_wall_line_width"], c["layer_height"])
+    got = sum(m["vol"] for m in walls) / max(sum(m["len"] for m in walls), 1e-9)
+    ctx.check(abs(got / want - 1) < 0.02, "the walls extrude %.4f mm3 per mm, expected %.4f" % (got, want))
 
 
 # --------------------------------------------------------------------------

@@ -30,6 +30,7 @@ It is a single self-contained binary.
 - "Would 0.16 mm layers take much longer than 0.20? Compare them."
 - "Why does this take nine hours? What could I change?"
 - "Check my project before we slice it."
+- "Make a temperature tower for my new PETG, then tell me how to read it."
 - "Undo that last change." / "Make a copy of this project so I can experiment."
 - "Slice it, then upload it to the printer and start the print."
 

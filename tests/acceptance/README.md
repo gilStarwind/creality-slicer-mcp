@@ -56,6 +56,7 @@ At startup it prints the argument names of every tool it uses and stops with a c
 | bed | every bed type the printer offers (bed temperature vs `first_layer_bed_c`); ABS+PLA bed temperature |
 | size | cube near the 350 mm edge, 340 mm tall prism, three cubes by object, an object too large |
 | fans | fan keys and M106/M107 counts for ABS vs PLA; settings mentioning exhaust, air, filter, chamber |
+| calibration | each `create_calibration` test sliced for real: the G-code has every value at its height or tile (temperature, pressure advance, extruded volume, wall flow) |
 | failure | by-object collision (-63), no objects, bad values, cancel a background slice, a model too tall |
 
 ## Reading the results
