@@ -135,9 +135,10 @@ func TestFlushFromTheFooter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	g, n, est := flushCost(src, sum, nil)
+	use := flushCost(src, sum, nil)
+	g, n, est := use.grams, use.changes, use.estimated
 	// 56 cm3 of flush at 1.24 g/cm3, 100 changes, the G-code's own number.
-	if est || n != 100 || math.Abs(g-69.5) > 2 {
+	if est || use.inline || use.startGrams != 0 || n != 100 || math.Abs(g-69.5) > 2 {
 		t.Fatalf("flush %.2f g over %d changes, estimated %v", g, n, est)
 	}
 }
@@ -165,7 +166,8 @@ func TestFlushEstimateFromTheMatrix(t *testing.T) {
 	cfg := threemf.NewConfig()
 	cfg.SetList("flush_volumes_matrix", "0", "190", "670", "0")
 	cfg.SetString("flush_multiplier", "1.3")
-	g, n, est := flushCost(file, sum, cfg)
+	use := flushCost(file, sum, cfg)
+	g, n, est := use.grams, use.changes, use.estimated
 	if !est || n != 100 || math.Abs(g-69.3) > 1 {
 		t.Fatalf("estimate %.2f g over %d changes, estimated %v", g, n, est)
 	}
@@ -190,7 +192,8 @@ func TestFlushNoneWhenTheFooterSaysSo(t *testing.T) {
 	cfg := threemf.NewConfig()
 	cfg.SetList("flush_volumes_matrix", "0", "300", "300", "0")
 	cfg.SetString("flush_multiplier", "1")
-	g, n, est := flushCost(file, sum, cfg)
+	use := flushCost(file, sum, cfg)
+	g, n, est := use.grams, use.changes, use.estimated
 	if g != 0 || est || n < 1 {
 		t.Fatalf("flush %.2f g over %d changes, estimated %v", g, n, est)
 	}
@@ -216,7 +219,8 @@ func TestFlushEstimateMinimumPurge(t *testing.T) {
 	cfg := threemf.NewConfig()
 	cfg.SetList("flush_volumes_matrix", "0", "50", "50", "0")
 	cfg.SetString("flush_multiplier", "1")
-	g, n, est := flushCost(file, sum, cfg)
+	use := flushCost(file, sum, cfg)
+	g, n, est := use.grams, use.changes, use.estimated
 	if !est || n != 100 || math.Abs(g-100*100*1.24/1000) > 0.05 {
 		t.Fatalf("estimate %.2f g over %d changes, estimated %v", g, n, est)
 	}

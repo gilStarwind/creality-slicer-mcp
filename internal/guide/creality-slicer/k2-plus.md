@@ -51,8 +51,8 @@ Some third-party presets set no target; read the value with get_preset and `keys
 
 On the K2 the printer's firmware purges by itself. On the K2 Plus the slicer writes the purge into the G-code (`multicolor_method` is 1), so its settings really decide the waste:
 
-- Every print starts with a purge of about 270 mm of filament (about 0.8 g of PLA), also with one colour. It is part of the weight in the slice reply.
-- Every filament change purges the amount in the flush matrix times `flush_multiplier`. In a test with black and white PLA that was about 0.8 g per change: 82 g for 100 changes, with two parts of a few grams each.
+- Every print starts with a purge of about 270 mm of filament (about 0.8 g of PLA), also with one colour. It is part of the weight in the slice reply, which also names it as the start purge.
+- Every filament change purges the amount in the flush matrix times `flush_multiplier`. In a test with black and white PLA that was about 0.8 g per change: 81 g for 100 changes, with two parts of a few grams each.
 - To waste less: fewer changes first (print by object, or put one colour per plate), then a lower `flush_multiplier` with set_presets. Too low shows as colour bleeding, most of all from dark to light.
 
-**The slice report does not see this purge.** The total weight and time include it, but the `Purge waste` line counts only the prime tower on a K2 Plus. To judge the waste of a multi-colour plate, compare its total with a slice of the same parts in one colour.
+The slice report counts both, from the purge moves in the G-code: the flush and the `Purge waste` line have the purge of the filament changes, and the start purge stands apart because no setting of the plate changes it. A one-colour plate shows only the start purge. A plate sliced with an older version of this server keeps its old report, with a flush of 0: slice it again.

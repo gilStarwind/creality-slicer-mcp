@@ -67,7 +67,7 @@ type PlateResult struct {
 	ObjectLabels []ObjectLabel
 	// Actions says what became of the plate's layer actions in the G-code.
 	Actions []ActionResult
-	// Multicolour is true when the G-code changes filament.
+	// Multicolour is true when the G-code prints with more than one filament.
 	Multicolour bool
 	// Bed is the printable area the plate was sliced with; empty for a slice
 	// made before it was recorded.
@@ -77,11 +77,16 @@ type PlateResult struct {
 	// the tower's own moves, so the real cost with the tool changes is higher.
 	PrimeTowerG float64
 	PrimeTowerS int
-	// FlushG is the purge of the tool changes (FlushChanges of them), from the
-	// G-code footer, or an estimate from the flush matrix when FlushEstimated.
+	// FlushG is the purge of the tool changes (FlushChanges of them): from the
+	// G-code footer, from the purge moves when FlushInline (K2 Plus), or an
+	// estimate from the flush matrix when FlushEstimated.
 	FlushG         float64
 	FlushChanges   int
 	FlushEstimated bool
+	FlushInline    bool
+	// StartPurgeG is the purge the G-code does before it prints, also with one
+	// filament (K2 Plus). It is not in FlushG.
+	StartPurgeG float64
 	// PurgeWarning is the note about the purge waste of a multi-filament by-layer
 	// plate (see purgeWarning); empty when there is none.
 	PurgeWarning string
@@ -616,7 +621,9 @@ func (s *Store) postProcess(id, projectName string, req slicer.SliceRequest, res
 		pr := PlateResult{
 			Plate: plate, Revision: startRev, GCodePath: file, UploadName: fmt.Sprintf("%s_plate%d.gcode", uploadBase(projectName, id), plate),
 			TimeSeconds: sum.TimeSeconds, TimeText: sum.TimeText, Layers: firstPositive(sum.TotalLayersCount, sum.TotalLayerNumber, sum.LayerCount),
-			FilamentG: sum.FilamentUsedG, TotalG: sum.TotalFilamentG, Multicolour: sum.M8200 || len(sum.Tools) > 1,
+			FilamentG: sum.FilamentUsedG, TotalG: sum.TotalFilamentG,
+			// Not from M8200: a one-filament K2 Plus file loads its spool with it.
+			Multicolour: len(sum.Tools) > 1,
 		}
 		if st, err := os.Stat(file); err == nil {
 			pr.Bytes = st.Size()
@@ -664,7 +671,8 @@ func (s *Store) postProcess(id, projectName string, req slicer.SliceRequest, res
 		}
 		pr.Bed = bedOf(sp.Settings)
 		pr.PrimeTowerG, pr.PrimeTowerS = primeTower(file, sum)
-		pr.FlushG, pr.FlushChanges, pr.FlushEstimated = flushCost(file, sum, sp.Settings)
+		fl := flushCost(file, sum, sp.Settings)
+		pr.FlushG, pr.FlushChanges, pr.FlushEstimated, pr.FlushInline, pr.StartPurgeG = fl.grams, fl.changes, fl.estimated, fl.inline, fl.startGrams
 		pr.PurgeWarning = snap.purgeWarning(plate, pr)
 		ov := &OverridesReport{Plate: plate}
 		snap.fillOverrides(ov)
@@ -1050,7 +1058,13 @@ func primeTower(file string, sum gcodeinfo.Summary) (grams float64, seconds int)
 	if err != nil {
 		return 0, 0
 	}
-	for tool, mm := range use.FilamentMM {
+	return filamentGrams(use.FilamentMM, sum), int(use.Seconds + 0.5)
+}
+
+// filamentGrams weighs millimetres of filament per tool with the diameter and
+// density of the G-code header (1.75 mm PLA where it has none).
+func filamentGrams(byTool map[int]float64, sum gcodeinfo.Summary) (grams float64) {
+	for tool, mm := range byTool {
 		d, rho := 1.75, 1.24
 		if tool < len(sum.FilamentDiameter) && sum.FilamentDiameter[tool] > 0 {
 			d = sum.FilamentDiameter[tool]
@@ -1060,37 +1074,64 @@ func primeTower(file string, sum gcodeinfo.Summary) (grams float64, seconds int)
 		}
 		grams += mm * math.Pi * d * d / 4 / 1000 * rho
 	}
-	return grams, int(use.Seconds + 0.5)
+	return grams
 }
 
-// flushCost is the purge of the tool changes of a plate, in grams, and the
-// number of changes. Creality Print 7.3 writes no flush line of its own, but its
+// flushUse is what a plate purges outside the prime tower.
+type flushUse struct {
+	grams      float64 // the purge of the tool changes
+	changes    int
+	estimated  bool    // grams come from the flush matrix
+	inline     bool    // grams come from the purge moves in the G-code
+	startGrams float64 // the purge before the first tool change (inline only)
+}
+
+// flushCost is the purge of a plate's tool changes and, where the G-code purges
+// itself, of its start.
+//
+// With multicolor_method 1 (K2 Plus) the purge is in the G-code between flush
+// markers, so its E words, retracts subtracted, are the number. With method 0 (K2)
+// the firmware purges: Creality Print 7.3 writes no flush line of its own, but its
 // footer counts each change's purge (charged to the filament loaded) while the
 // G-code's E words do not contain it, so footer minus E words is the G-code's own
-// number. Without a usable footer it is estimated from the project's flush
-// matrix times the multiplier for each change in the T command sequence.
-func flushCost(file string, sum gcodeinfo.Summary, cfg *threemf.Config) (grams float64, changes int, estimated bool) {
+// number. Without markers or a usable footer it is estimated from the project's
+// flush matrix times the multiplier for each change in the T command sequence.
+func flushCost(file string, sum gcodeinfo.Summary, cfg *threemf.Config) flushUse {
 	ex, err := gcodeinfo.ReadExtrusion(file)
-	if err != nil || len(ex.ToolSeq) < 2 {
-		return 0, 0, false
+	if err != nil {
+		return flushUse{}
 	}
-	changes = len(ex.ToolSeq) - 1
-	if n := len(sum.FilamentUsedMM); n > 0 && len(sum.FilamentUsedG) == n {
+	var use flushUse
+	purgesItself := sum.MulticolorMethod != nil && *sum.MulticolorMethod == 1
+	if purgesItself {
+		use.startGrams = max(filamentGrams(ex.StartPurgeMM, sum), 0)
+	}
+	if len(ex.ToolSeq) < 2 {
+		return use
+	}
+	use.changes = len(ex.ToolSeq) - 1
+	if purgesItself && ex.FlushMarkers {
+		use.grams, use.inline = max(filamentGrams(ex.ChangePurgeMM, sum), 0), true
+		return use
+	}
+	// The footer says nothing about a purge that is in the E words.
+	if n := len(sum.FilamentUsedMM); !purgesItself && n > 0 && len(sum.FilamentUsedG) == n {
 		for tool, mm := range sum.FilamentUsedMM {
 			if extra := mm - ex.NetMM[tool]; extra > 0.5 && mm > 0 {
-				grams += extra * sum.FilamentUsedG[tool] / mm
+				use.grams += extra * sum.FilamentUsedG[tool] / mm
 			}
 		}
-		return grams, changes, false // a usable footer is the answer, also when it says 0
+		return use // a usable footer is the answer, also when it says 0
 	}
+	use.estimated = true
 	if cfg == nil {
-		return 0, changes, true
+		return use
 	}
 	matrix := cfg.List("flush_volumes_matrix")
 	n := int(math.Round(math.Sqrt(float64(len(matrix)))))
 	mult, err := strconv.ParseFloat(cfg.String("flush_multiplier"), 64)
 	if err != nil || n*n != len(matrix) {
-		return 0, changes, true
+		return use
 	}
 	for i := 1; i < len(ex.ToolSeq); i++ {
 		from, to := ex.ToolSeq[i-1], ex.ToolSeq[i]
@@ -1112,9 +1153,9 @@ func flushCost(file string, sum gcodeinfo.Summary, cfg *threemf.Config) (grams f
 		if vol > 0 && vol < 100 {
 			vol = 100
 		}
-		grams += vol / 1000 * rho
+		use.grams += vol / 1000 * rho
 	}
-	return grams, changes, true
+	return use
 }
 
 // escapeStringsCstyle joins strings the way Slic3r::escape_strings_cstyle does

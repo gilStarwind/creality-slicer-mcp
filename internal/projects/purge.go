@@ -120,6 +120,9 @@ func (h *handle) purgeWarning(plate int, pr PlateResult) string {
 	}
 	msg := fmt.Sprintf("Purge waste %.1f g of %.1f g (%.0f%%): prime tower %.1f g + flush %.1f g over %d filament changes%s.",
 		waste, pr.TotalG, 100*waste/pr.TotalG, pr.PrimeTowerG, pr.FlushG, pr.FlushChanges, est)
+	if pr.StartPurgeG > 0 {
+		msg += fmt.Sprintf(" On top of that this printer purges %.1f g at the start of every print.", pr.StartPurgeG)
+	}
 	if n := h.layerFilamentChanges(plate); n > 0 && len(h.p.Plate(plate).Instances) == 1 {
 		// One object: the changes are the layer actions, by object changes nothing.
 		msg += fmt.Sprintf(" The waste comes from the %d layer filament change(s) of this plate: fewer changes, or a smaller flush_multiplier or flush matrix, reduce it.", n)

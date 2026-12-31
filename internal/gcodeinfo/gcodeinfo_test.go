@@ -589,3 +589,64 @@ func TestReadExtrusionFlushIsFooterMinusEWords(t *testing.T) {
 		t.Fatalf("flush %.2f cm3, want about 56", cm3)
 	}
 }
+
+// inlinePurge is a small file in the shape Creality Print 8.0 writes for a K2 Plus
+// (multicolor_method 1): the start G-code and each tool change purge between flush
+// markers, 40 mm load the filament before each T, and a change that purges nothing
+// writes only the end marker.
+const inlinePurge = `; multicolor_method = 1
+; EXECUTABLE_BLOCK_START
+M83
+M8200 L I0
+T0
+; FLUSH_START
+G1 E90 F573
+G1 E-2 F1800
+; FLUSH_END
+G1 X175 E9
+;LAYER_CHANGE
+G1 X10 E5
+G1 E40 F573
+T1
+; FLUSH_START
+G1 E100 F573
+G1 E-2 F1800
+; FLUSH_END
+G0 X160
+; FLUSH_START
+G1 E72 F573
+G1 E-2 F1800
+; FLUSH_END
+G1 X20 E7
+G1 E40 F573
+T0
+G1 E-2 F1800
+; FLUSH_END
+G1 X30 E6
+; EXECUTABLE_BLOCK_END
+; change_filament_gcode = T[next_extruder]\n; FLUSH_START\nG1 E500\n; FLUSH_END
+`
+
+func TestReadExtrusionInlinePurge(t *testing.T) {
+	ex, err := ReadExtrusion(write(t, inlinePurge))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ex.FlushMarkers || len(ex.ToolSeq) != 3 {
+		t.Fatalf("%+v", ex)
+	}
+	if len(ex.StartPurgeMM) != 1 || ex.StartPurgeMM[0] != 88 {
+		t.Errorf("start purge %v, want 88 mm of T0", ex.StartPurgeMM)
+	}
+	if len(ex.ChangePurgeMM) != 1 || ex.ChangePurgeMM[1] != 168 {
+		t.Errorf("change purge %v, want 168 mm of T1", ex.ChangePurgeMM)
+	}
+	// The purge stays part of the E words.
+	if ex.NetMM[0] != 88+9+5+40-2+6 || ex.NetMM[1] != 168+7+40 {
+		t.Errorf("net %v", ex.NetMM)
+	}
+	k2, err := ReadExtrusion(twoFilaments73)
+	if err != nil || k2.FlushMarkers || len(k2.StartPurgeMM) != 0 || len(k2.ChangePurgeMM) != 0 {
+		t.Errorf("a K2 file has no purge moves: %+v %v", k2, err)
+	}
+}
