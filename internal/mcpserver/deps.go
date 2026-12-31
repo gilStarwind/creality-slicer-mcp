@@ -82,6 +82,7 @@ type Deps struct {
 // operation: the tools add no logic of their own to them.
 type ProjectStore interface {
 	CreateProject(req projects.CreateRequest) (*projects.Info, error)
+	CreateCalibration(req projects.CalibrationRequest) (*projects.Calibration, error)
 	OpenProject(req projects.OpenRequest) (*projects.OpenResult, error)
 	List() ([]projects.ListItem, error)
 	GetProject(ref string) (*projects.Info, error)

@@ -201,11 +201,17 @@ func newEnv(t *testing.T) *testEnv { return newEnvWith(t, "") }
 
 func newEnvWith(t *testing.T, processExtra string) *testEnv {
 	t.Helper()
+	return newEnvFrom(t, writeBundle(t, processExtra))
+}
+
+// newEnvFrom makes a Store over the profile bundle at root.
+func newEnvFrom(t *testing.T, root string) *testEnv {
+	t.Helper()
 	cat, err := catalog.Load("7.2.1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	ps, err := profiles.Open(profiles.Roots{InstallProfiles: writeBundle(t, processExtra)})
+	ps, err := profiles.Open(profiles.Roots{InstallProfiles: root})
 	if err != nil {
 		t.Fatal(err)
 	}

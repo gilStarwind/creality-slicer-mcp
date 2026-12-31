@@ -15,6 +15,7 @@ import (
 
 func (s *Server) registerProjectTools() {
 	addTool(s.mcpServer, "create_project", withMinItems(withMinItems(inputSchema[createInput](nil), "filaments", 1), "spools", 1), s.createProject)
+	addTool(s.mcpServer, "create_calibration", withEnum(inputSchema[calibrationInput](nil), "test", projects.CalibrationTests...), s.createCalibration)
 	addTool(s.mcpServer, "open_project", withEnum(inputSchema[openInput](nil), "preview", "none", "small"), s.openProject)
 	addTool(s.mcpServer, "list_projects", withRange(inputSchema[listProjectsInput](nil), 1, 1e6, "page"), s.listProjects)
 	addTool(s.mcpServer, "get_project", inputSchema[getProjectInput](nil), s.getProject)

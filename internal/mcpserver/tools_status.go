@@ -163,7 +163,7 @@ var topicSummaries = map[string]string{
 	"speed-vs-quality":     "trading time for quality",
 	"modifiers-and-ranges": "per-object, per-part and per-height settings, layer actions",
 	"multi-plate":          "several plates in one project",
-	"calibration":          "what the app and the printer can calibrate",
+	"calibration":          "test prints to tune a filament, and how to use the results",
 	"troubleshooting":      "slice errors with exit codes, crashes, common mistakes",
 	"gui-handoff":          "work that needs the Creality Print window, and the round trip back",
 	"glossary":             "terms, one line each; pass term to look one up",
