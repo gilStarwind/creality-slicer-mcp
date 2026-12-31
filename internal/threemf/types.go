@@ -206,6 +206,30 @@ type Object struct {
 	backupID           int // index used in the object file name and the uuids
 }
 
+// HasText reports whether the part has the data of a text or an embossed shape,
+// with which the app can edit it again.
+func (p *Part) HasText() bool {
+	for _, n := range p.extra { // slic3rpe:text, text_info, slic3rpe:shape, BambuStudioShape
+		if name := strings.ToLower(n.Name); strings.Contains(name, "text") || strings.Contains(name, "shape") {
+			return true
+		}
+	}
+	return false
+}
+
+// IsCut reports whether the object is a piece of a cut or has connectors: an
+// entry with the cut id 0 is that of an object nobody cut.
+func (o *Object) IsCut() bool {
+	if o.CutInfo == nil {
+		return false
+	}
+	if c := o.CutInfo.child("connectors"); c != nil && len(c.Children) > 0 {
+		return true
+	}
+	c := o.CutInfo.child("cut_id")
+	return c != nil && c.attrValue("id") != "" && c.attrValue("id") != "0"
+}
+
 // Painted aggregates the painting of all parts.
 func (o *Object) Painted() Painted {
 	var p Painted

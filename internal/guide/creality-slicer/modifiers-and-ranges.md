@@ -64,4 +64,4 @@ add_model and update_object take `filament` per object. Deeper control (a differ
 
 ## Limits
 
-Painting exact regions, cut planes and boolean operations are app-only: `gui-handoff`. An imported .3mf keeps its own modifiers and painting; the tools show them but do not edit painted data.
+Painting exact regions, cut planes and boolean operations are app-only: `gui-handoff`. A .3mf opened with open_project keeps its own modifiers and painting; the tools show painted data but do not edit it. add_model from a slicer .3mf keeps parts, modifiers, settings and height ranges of the object, but not its painting, variable layer height, brim ears or cut information.

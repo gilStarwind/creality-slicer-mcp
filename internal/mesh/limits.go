@@ -1,6 +1,7 @@
 package mesh
 
 import (
+	"archive/zip"
 	"errors"
 	"fmt"
 	"io"
@@ -41,4 +42,22 @@ func readAllLimited(r io.Reader) ([]byte, error) {
 		return nil, fmt.Errorf("%w: a member is over %d bytes", ErrTooLarge, maxFileBytes)
 	}
 	return data, nil
+}
+
+// OpenMember opens a member of a 3MF, unless it says it is over MaxFileBytes.
+func OpenMember(f *zip.File) (io.ReadCloser, error) {
+	if f.UncompressedSize64 > uint64(maxFileBytes) {
+		return nil, fmt.Errorf("%w: %s inflates to %d bytes, the limit is %d", ErrTooLarge, f.Name, f.UncompressedSize64, maxFileBytes)
+	}
+	return f.Open()
+}
+
+// ReadMember reads a whole member of a 3MF; more than MaxFileBytes is ErrTooLarge.
+func ReadMember(f *zip.File) ([]byte, error) {
+	rc, err := OpenMember(f)
+	if err != nil {
+		return nil, err
+	}
+	defer rc.Close()
+	return readAllLimited(rc)
 }

@@ -27,7 +27,7 @@ Mixing materials needs compatible temperatures: a big gap makes the slicer refus
 
 ## Assigning colours to objects
 
-add_model takes `filament` (1-based) for a whole object, and update_object changes it later. Colour inside one object (painting, colour OBJ import, gradients) is done in the app: see `gui-handoff`. `set_layer_actions` `color_change` (always stored as a tool change) with a `filament` switches colour at a height.
+add_model takes `filament` (1-based) for a whole object; leave it out to add copies of a multi-colour .3mf with their colours. update_object changes it later. Colour inside one object (painting, colour OBJ import, gradients) is done in the app: see `gui-handoff`. `set_layer_actions` `color_change` (always stored as a tool change) with a `filament` switches colour at a height.
 
 ## Flush and the prime tower
 

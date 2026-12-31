@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -13,6 +14,7 @@ import (
 
 	"github.com/sairaph/creality-slicer-mcp/internal/projects"
 	"github.com/sairaph/creality-slicer-mcp/internal/stepconv"
+	"github.com/sairaph/creality-slicer-mcp/internal/threemf"
 )
 
 // scaleValue is the scale argument: one number for every axis, or [x, y, z].
@@ -173,6 +175,35 @@ func stepNote(r *stepconv.Result, scaled bool) string {
 	return text
 }
 
+// innerText says what an added object is made of when it is more than one plain
+// body: its parts with the filaments they print with, and its height ranges.
+func innerText(o projects.ObjectInfo) string {
+	text := ""
+	if len(o.Parts) > 1 {
+		text = fmt.Sprintf(", %d parts", len(o.Parts))
+		seen := map[int]bool{}
+		var used []int
+		for _, p := range o.Parts {
+			n := p.Filament
+			if n == 0 {
+				n = o.Filament
+			}
+			if p.Subtype == threemf.SubtypeNormal && !seen[n] {
+				seen[n] = true
+				used = append(used, n)
+			}
+		}
+		if len(used) > 1 {
+			sort.Ints(used)
+			text += fmt.Sprintf(" with filaments %s", strings.Trim(strings.ReplaceAll(fmt.Sprint(used), " ", ", "), "[]"))
+		}
+	}
+	if o.Ranges > 0 {
+		text += fmt.Sprintf(", %d height range(s)", o.Ranges)
+	}
+	return text
+}
+
 func (s *Server) addModel(ctx context.Context, _ *mcp.CallToolRequest, in addModelInput) (*mcp.CallToolResult, any, error) {
 	be, fail := s.projectsOrFail(ctx)
 	if fail != nil {
@@ -204,7 +235,7 @@ func (s *Server) addModel(ctx context.Context, _ *mcp.CallToolRequest, in addMod
 	fmt.Fprintf(&b, "Added %d object(s):\n", len(res.Added))
 	for _, o := range res.Added {
 		front.Added = append(front.Added, objectFrontOf(o))
-		fmt.Fprintf(&b, "- %s\n", objectLine(o))
+		fmt.Fprintf(&b, "- %s%s\n", objectLine(o), innerText(o))
 	}
 	if res.STEP != nil {
 		front.ConvertedFrom = "step"

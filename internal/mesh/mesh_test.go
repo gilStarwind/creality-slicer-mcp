@@ -594,6 +594,19 @@ func TestReadersRefuseOversizedFiles(t *testing.T) {
 	if _, err := ParseModel(strings.NewReader(model)); !errors.Is(err, ErrTooLarge) {
 		t.Errorf("model reader: %v", err)
 	}
+	// One member read alone; the zip reader itself stops at more than a member claims.
+	zr, err := zip.OpenReader(write3MF(t, map[string]string{"3D/3dmodel.model": model}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zr.Close()
+	if _, err := ReadMember(zr.File[0]); !errors.Is(err, ErrTooLarge) {
+		t.Errorf("member: %v", err)
+	}
+	zr.File[0].UncompressedSize64 = 10
+	if _, err := ReadMember(zr.File[0]); err == nil {
+		t.Error("a member that inflates to more than it claims is read")
+	}
 	// Under the limit everything reads as before.
 	maxFileBytes = old
 	if _, err := Read3MF(write3MF(t, map[string]string{"3D/3dmodel.model": `<?xml version="1.0"?><model unit="millimeter" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><resources>` + meshXML(1, "") + `</resources><build><item objectid="1"/></build></model>`})); err != nil {

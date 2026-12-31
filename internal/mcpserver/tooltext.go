@@ -244,7 +244,7 @@ var toolTexts = map[string]toolText{
 		},
 	},
 	"add_model": {
-		Description: `Add a model file to a plate. Without position it is placed automatically in free space, between the outlines of the others when the plate is nearly full; with keep_positions every object stays where the file has it (for a file laid out on the bed, like a FreeCAD export). Scale, rotation, copies and filament apply to every copy. Reports where each copy went, its size and whether it fits, and warns when the size looks like the wrong unit. A model that does not fit fails with the free area. Unit hint: STL files carry no units, and the slicer reads them as millimetres. A STEP file is converted to a mesh in its own units, one object with a part per solid.`,
+		Description: `Add a model file to a plate. Without position it is placed automatically in free space, between the outlines of the others when the plate is nearly full; with keep_positions every object stays where the file has it (for a file laid out on the bed, like a FreeCAD export). Scale, rotation and filament apply to every copy. An object of a slicer .3mf keeps its parts, their filaments, its settings and height ranges; the reply names what does not fit. Reports where each copy went, its size and whether it fits, and warns when the size looks like the wrong unit. A model that does not fit fails with the free area. Unit hint: STL files carry no units, and the slicer reads them as millimetres. A STEP file is converted to a mesh in its own units, one object with a part per solid.`,
 		Params: map[string]string{
 			"path":           "absolute path of a .stl, .obj, .3mf, .step or .stp file (STEP needs a Python with cadquery on this computer); a .3mf adds all of its objects unless objects names some",
 			"objects":        "names of the objects to take from a .3mf (default: all of them); an unknown name lists the names in the file",
@@ -252,7 +252,7 @@ var toolTexts = map[string]toolText{
 			"position":       "[x, y] or [x, y, z] in mm of the model's centre, measured from the corner of its own plate (default: automatic placement)",
 			"rotation":       "[x, y, z] degrees (default none; without it, copies may be turned about Z when they do not fit otherwise, and the reply says so)",
 			"scale":          "one number for every axis, or [x, y, z] (default 1); must be above 0",
-			"filament":       "filament slot for the object, starting at 1 (default 1)",
+			"filament":       "filament slot for all of the object, starting at 1 (default 1); leave it out for a slicer .3mf so that its parts keep the filaments they have in the file",
 			"name":           "object name (default: the file name); copies get a number appended",
 			"names":          "one name per object taken from the file, in file order (after objects); the count must match; wins over the file's names. A file without names gives <file name> 1, <file name> 2 ...",
 			"keep_positions": "true keeps the file's XY: each object's centre is placed where the file has it (the file origin is the plate corner; for a Creality or Bambu project each object's own plate corner); no automatic placement, Z drops to the bed. A slicer project is usually better opened with open_project. Objects outside the bed are added with a warning. Not with position or copies above 1 (default false)",

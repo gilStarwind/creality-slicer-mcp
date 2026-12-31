@@ -2,9 +2,11 @@ package threemf
 
 import (
 	"archive/zip"
+	"errors"
 	"fmt"
 	"io"
 	"path"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -96,9 +98,11 @@ type Project struct {
 	hasGCodes     bool
 	isNew         bool
 	objectFiles   map[string]*modelFile // scanned model files by member name
+	tooLarge      error                 // the first member Read refused for its size
 }
 
-// Open reads a project. Every ZIP entry is kept for a byte exact Save.
+// Open reads a project. Every ZIP entry is kept for a byte exact Save. A member it
+// needs that is over mesh.MaxFileBytes is mesh.ErrTooLarge.
 func Open(path string) (*Project, error) {
 	zr, err := zip.OpenReader(path)
 	if err != nil {
@@ -110,11 +114,28 @@ func Open(path string) (*Project, error) {
 		p.members = append(p.members, m)
 		p.byName[f.Name] = m
 	}
-	if err := p.load(); err != nil {
+	err = p.load()
+	if err == nil {
+		err = p.tooLarge // load goes on without a member it cannot read
+	}
+	if err != nil {
 		zr.Close()
 		return nil, err
 	}
 	return p, nil
+}
+
+// HasObjectSettings reports whether a package holds the object settings of a
+// slicer, also under a name that Open does not take (a leading slash, other case).
+func HasObjectSettings(path string) bool {
+	zr, err := zip.OpenReader(path)
+	if err != nil {
+		return false
+	}
+	defer zr.Close()
+	return slices.ContainsFunc(zr.File, func(f *zip.File) bool {
+		return strings.EqualFold(strings.TrimPrefix(f.Name, "/"), memberModelSettings)
+	})
 }
 
 // Close releases the file.
@@ -161,19 +182,18 @@ func (p *Project) Read(name string) ([]byte, error) {
 	if m == nil {
 		return nil, fmt.Errorf("%w: member %q", ErrNotFound, name)
 	}
-	return m.content()
+	data, err := m.content()
+	if p.tooLarge == nil && errors.Is(err, mesh.ErrTooLarge) {
+		p.tooLarge = err
+	}
+	return data, err
 }
 
 func (m *member) content() ([]byte, error) {
 	if m.zf == nil || m.touched {
 		return m.data, nil
 	}
-	rc, err := m.zf.Open()
-	if err != nil {
-		return nil, err
-	}
-	defer rc.Close()
-	return io.ReadAll(rc)
+	return mesh.ReadMember(m.zf)
 }
 
 func (p *Project) open(name string) (io.ReadCloser, error) {
@@ -184,7 +204,7 @@ func (p *Project) open(name string) (io.ReadCloser, error) {
 	if m.zf == nil || m.touched {
 		return io.NopCloser(strings.NewReader(string(m.data))), nil
 	}
-	return m.zf.Open()
+	return mesh.OpenMember(m.zf)
 }
 
 // load reads the structure of the package.
