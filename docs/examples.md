@@ -2,7 +2,7 @@
 
 [Back to README](../README.md) · [Installation](installation.md) · [Configuration](configuration.md) · [Tools](tools.md)
 
-Seven worked flows, each as the tool calls an assistant makes, with short JSON arguments and what the replies contain. Every reply starts with a front matter block of named fields and continues with a text body that ends with the next call to make; the [tools reference](tools.md) lists every field. Paths are examples: use absolute paths on your computer. Project names become ids (`bracket` becomes something like `bracket-3fa9c1`); pass the id, or the exact name when it is unique.
+Eight worked flows, each as the tool calls an assistant makes, with short JSON arguments and what the replies contain. Every reply starts with a front matter block of named fields and continues with a text body that ends with the next call to make; the [tools reference](tools.md) lists every field. Paths are examples: use absolute paths on your computer. Project names become ids (`bracket` becomes something like `bracket-3fa9c1`); pass the id, or the exact name when it is unique.
 
 Filament slots are numbered from 1 in the project tools (slot 1 is tool T0 in the G-code). The slice reply numbers the tools from 0, because that is what the printer server takes.
 
@@ -119,3 +119,18 @@ You ask: "Will these thin tines print? Fix what would fail."
 2. `slice_project` with `{"project": "tines"}`, then `analyze_toolpaths` with `{"project": "tines", "measure": ["first_layers", "unsupported_starts", "short_runs"]}`. It reads the sliced G-code per object: the first and last layer of each feature, extrusion that starts in mid-air (a feature first printed above nothing, which fails), and short runs that leave dots on tips. Findings come first; long answers are paged, and every page gives each measure that still has rows a share.
 3. If a thin feature starts in mid-air, switch those objects to variable-width walls in one call: `update_settings` with `{"project": "tines", "scope": "object", "targets": ["tine A", "tine B"], "values": {"wall_generator": "arachne", "min_bead_width": "50%", "initial_layer_min_bead_width": "50%", "min_feature_size": "10%"}}`.
 4. Slice again and repeat step 2 until `unsupported_starts` has no findings. Other measures: `bounds` (outline per layer), `flow`, `radius` around a `center`, `support_contacts` (support patches and the object printed on each), `wall_order`.
+
+## 8. Compare options before printing
+
+You ask: "Would finer layers or less infill make a big difference to this print?"
+
+1. `compare_slices` with
+
+   ```json
+   {"project": "bracket", "variants": [
+     {"name": "fine", "values": {"layer_height": 0.16}},
+     {"name": "light", "values": {"sparse_infill_density": "10%"}}]}
+   ```
+
+   The reply has one row for the project as it is and one per variant: time and grams with the difference, layers, filament changes and cost. The project does not change.
+2. Keep the one you like with the call the reply gives, for example `update_settings` with `{"project": "bracket", "values": {"layer_height": 0.16}}`, then `slice_project`.

@@ -56,6 +56,7 @@ func newServer(config Config, extra ...func(*Server)) *Server {
 	srv.registerEditTools()
 	srv.registerAnalyzeTools()
 	srv.registerSliceTools()
+	srv.registerCompareTools()
 	srv.registerViewTools()
 	srv.registerAppTools()
 

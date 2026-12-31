@@ -3,6 +3,7 @@ package slicer
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -282,5 +283,45 @@ func TestJobCancelReportsTheTrueOutcome(t *testing.T) {
 	}
 	if s := j.Snapshot(); s.State != StateFinished {
 		t.Fatalf("state %s", s.State)
+	}
+}
+
+func TestStartFunc(t *testing.T) {
+	jobs, _ := newJobs(t, &fakeExec{})
+	if jobs.InUse() {
+		t.Error("a new list is in use")
+	}
+	release := jobs.Hold()
+	if !jobs.InUse() {
+		t.Error("a held list is not in use")
+	}
+	if release(); jobs.InUse() {
+		t.Error("still in use after the release")
+	}
+	run := func(fn func(*Job, io.Writer) error) (*Job, Snapshot) {
+		t.Helper()
+		j, err := jobs.StartFunc(time.Minute, fn, WithTag("x"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitDone(t, j)
+		return j, j.Snapshot()
+	}
+	if j, s := run(func(_ *Job, log io.Writer) error { fmt.Fprintln(log, "step 1"); return nil }); s.State != StateFinished || s.Error != "" ||
+		s.Tag != "x" || !IsJobID(j.ID) || !strings.Contains(s.Output, "step 1") {
+		t.Errorf("finished: %+v", s)
+	}
+	if _, s := run(func(*Job, io.Writer) error { panic("boom") }); s.State != StateFinished || !strings.Contains(s.Error, "boom") {
+		t.Errorf("panic: %+v", s)
+	}
+	j, err := jobs.StartFunc(time.Minute, func(j *Job, _ io.Writer) error { <-j.Context().Done(); return j.Context().Err() })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if jobs.Running() != 1 || !j.Cancel() {
+		t.Error("the running job was not cancelled")
+	}
+	if s := j.Snapshot(); s.State != StateCancelled {
+		t.Errorf("cancelled: %+v", s)
 	}
 }

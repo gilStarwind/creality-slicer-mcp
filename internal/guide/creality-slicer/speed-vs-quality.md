@@ -8,6 +8,16 @@ The K2 0.4 nozzle has processes for 0.08, 0.12, 0.16, 0.20, 0.24 and 0.28 mm lay
 
 Compare two presets before you commit: get_preset with `compare_to` lists only the differences.
 
+## Compare real slices
+
+To see what a choice costs in time and filament, slice it both ways with compare_slices:
+
+```json
+{"project": "bracket", "variants": [{"name": "fine", "process": "0.16mm Standard @Creality K2 0.4 nozzle"}, {"name": "light", "values": {"sparse_infill_density": "10%"}}]}
+```
+
+The project as it is now is always the first row. Nothing in the project changes, and the reply gives the call that keeps each variant. Each variant is a full slice, so compare the two or three options that matter. For `print_sequence` `by object`, which can save most of the purge when each object has one filament, add `"arrange": true` to the variant: objects need wide gaps. The numbers do not show strength or surface: say what each variant gives up.
+
 ## Where the time goes
 
 Read the slice result: `time_text` for the total, and get_slice_report `section` `layers` for the layer count. Time is roughly: number of layers, times perimeter length, times number of walls, plus infill, plus travel, plus colour changes.

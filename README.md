@@ -27,6 +27,7 @@ It is a single self-contained binary.
 - "Show me the front view of the hinge with the modifier, then layer 40 coloured by speed."
 - "Make the screw's markings white: join the marking parts to the screw and give them filament 2."
 - "Check the sliced plate: does any thin tine start printing in mid-air?"
+- "Would 0.16 mm layers take much longer than 0.20? Compare them."
 - "Slice it, then upload it to the printer and start the print."
 
 ## Quick start
@@ -77,7 +78,7 @@ entries, the guide skill, the cache and the program; your projects are kept.
 | [Installation](docs/installation.md) | Installer, commands, unattended installs, troubleshooting |
 | [Configuration](docs/configuration.md) | Environment variables, per-user folders |
 | [Tools](docs/tools.md) | Every tool, its arguments and what its replies contain |
-| [Examples](docs/examples.md) | Seven worked flows: a first print, two colours on the CFS, local reinforcement, an app project, several plates, a two-colour part from a CAD plate, thin-feature checks |
+| [Examples](docs/examples.md) | Eight worked flows: a first print, two colours on the CFS, local reinforcement, an app project, several plates, a two-colour part from a CAD plate, thin-feature checks, comparing options |
 
 ## Requirements
 

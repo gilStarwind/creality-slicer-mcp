@@ -157,8 +157,9 @@ type SliceOutcome struct {
 
 // sliceEnd is how a finished job ended, kept for get_slice_status.
 type sliceEnd struct {
-	last *LastSlice
-	err  *Error
+	last    *LastSlice
+	compare *Comparison // a comparison
+	err     *Error
 }
 
 func (e *sliceEnd) fail(err *Error) { e.err = err }
@@ -822,6 +823,9 @@ type SliceStatus struct {
 	Last   *LastSlice
 	Error  *Error
 	Stale  bool
+	// Compare is true for the job of a comparison; Comparison is its result.
+	Compare    bool
+	Comparison *Comparison
 }
 
 // SliceStatus looks a job or a project up.
@@ -836,9 +840,7 @@ func (s *Store) SliceStatus(ref string) (*SliceStatus, error) {
 		}
 		snap := j.Snapshot()
 		st := &SliceStatus{JobID: snap.ID, Elapsed: snap.Elapsed, Output: snap.Output, State: snap.State}
-		if id, ok := snap.Tag.(string); ok {
-			st.ProjectID = id
-		}
+		st.ProjectID, st.Compare = jobTag(snap.Tag)
 		if snap.State == slicer.StateFinished {
 			s.mu.Lock()
 			end := s.ends()[snap.ID]
@@ -847,11 +849,15 @@ func (s *Store) SliceStatus(ref string) (*SliceStatus, error) {
 			case end != nil && end.err != nil:
 				st.State, st.Error = "failed", end.err
 			case end != nil:
-				st.Last = end.last
+				st.Last, st.Comparison = end.last, end.compare
 			case snap.Result != nil && !snap.Result.Outcome.OK:
 				st.State, st.Error = "failed", s.failedJobError(snap.ID, *snap.Result)
 			case snap.Error != "":
-				st.State, st.Error = "failed", errf(CodeSlicerError, "slice_project again; get_slicer_status shows whether the slicer works", "%s", snap.Error)
+				again := "slice_project"
+				if st.Compare {
+					again = "compare_slices"
+				}
+				st.State, st.Error = "failed", errf(CodeSlicerError, again+" again; get_slicer_status shows whether the slicer works", "%s", snap.Error)
 			}
 			if st.Last != nil && st.ProjectID != "" {
 				st.Stale = s.isStale(st.ProjectID, st.Last)
