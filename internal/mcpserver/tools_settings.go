@@ -62,7 +62,7 @@ type searchFront struct {
 	Query           string `yaml:"query,omitempty"`
 	Count           int    `yaml:"count"`
 	CatalogVersion  string `yaml:"catalog_version"`
-	Defaults        string `yaml:"defaults"` // presets (K2 presets), catalog (catalog defaults) or mixed
+	Defaults        string `yaml:"defaults"` // presets (of the default printer), catalog (catalog defaults) or mixed
 	render.PageMeta `yaml:",inline"`
 }
 
@@ -96,7 +96,7 @@ func (s *Server) searchSettings(ctx context.Context, _ *mcp.CallToolRequest, in 
 	query := strings.TrimSpace(deref(in.Query))
 	hits := cat.Search(query, f)
 
-	defs := s.env.k2(ctx)
+	defs := s.env.presetDefaults(ctx)
 	rows := make([]searchRow, len(hits))
 	fromPresets, fromCatalog := 0, 0
 	for i, h := range hits {
@@ -148,8 +148,8 @@ func (s *Server) searchSettings(ctx context.Context, _ *mcp.CallToolRequest, in 
 	case len(window) == 0:
 		fmt.Fprintf(&b, "Page %d is past the end: there are %d matches on %d page(s).", meta.Page, meta.Total, meta.TotalPages)
 	default:
-		fmt.Fprintf(&b, "%d setting(s) match; page %d of %d. Columns: key | label | area | unit | K2 default | level.\n", len(hits), meta.Page, meta.TotalPages)
-		b.WriteString(defaultsNote(defs != nil, fromCatalog > 0))
+		fmt.Fprintf(&b, "%d setting(s) match; page %d of %d. Columns: key | label | area | unit | %s | level.\n", len(hits), meta.Page, meta.TotalPages, s.defaultsLabel())
+		b.WriteString(s.defaultsNote(defs, fromCatalog > 0))
 		b.WriteString("\n\n")
 		b.WriteString(renderSearchRows(window))
 		b.WriteString("\n" + strings.TrimSpace(next))
@@ -158,14 +158,27 @@ func (s *Server) searchSettings(ctx context.Context, _ *mcp.CallToolRequest, in 
 	return successResult(front, strings.TrimRight(b.String(), "\n")), nil, nil
 }
 
-func defaultsNote(store, anyCatalog bool) string {
-	switch {
-	case !store:
-		return "K2 default: the installed K2 presets could not be read, so every default is the catalog's (marked \"(catalog)\")."
-	case anyCatalog:
-		return fmt.Sprintf("K2 default: the value in the flattened `%s`, `%s` and `%s` presets; \"(catalog)\" marks a setting those presets do not set, where the catalog's own default is shown.", k2Printer, k2Process, k2Filament)
+// defaultsLabel heads the column of default values.
+func (s *Server) defaultsLabel() string {
+	if s.env.printer == k2Printer {
+		return "K2 default"
 	}
-	return fmt.Sprintf("K2 default: the value in the flattened `%s`, `%s` and `%s` presets.", k2Printer, k2Process, k2Filament)
+	return "default"
+}
+
+// defaultsNote says where the default values come from; defs is nil when the
+// presets could not be read.
+func (s *Server) defaultsNote(defs *presetDefaults, anyCatalog bool) string {
+	label := s.defaultsLabel()
+	switch {
+	case defs == nil && s.env.printer == k2Printer:
+		return label + ": the installed K2 presets could not be read, so every default is the catalog's (marked \"(catalog)\")."
+	case defs == nil:
+		return fmt.Sprintf("%s: the presets of the printer `%s` could not be read, so every default is the catalog's (marked \"(catalog)\").", label, s.env.printer)
+	case anyCatalog:
+		return fmt.Sprintf("%s: the value in the flattened %s presets; \"(catalog)\" marks a setting those presets do not set, where the catalog's own default is shown.", label, defs.names())
+	}
+	return fmt.Sprintf("%s: the value in the flattened %s presets.", label, defs.names())
 }
 
 func levelName(uiLevel string) string {

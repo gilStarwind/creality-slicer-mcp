@@ -9,7 +9,6 @@ import (
 
 	"github.com/sairaph/creality-slicer-mcp/internal/domain"
 	"github.com/sairaph/creality-slicer-mcp/internal/guide"
-	"github.com/sairaph/creality-slicer-mcp/internal/slicer"
 )
 
 func (s *Server) registerStatusTools() {
@@ -38,6 +37,7 @@ type statusFront struct {
 	CatalogVersion  string `yaml:"catalog_version,omitempty"`
 	TooltipCoverage string `yaml:"tooltip_coverage,omitempty"`
 	CatalogDrift    *int   `yaml:"catalog_drift,omitempty"`
+	DefaultPrinter  string `yaml:"default_printer"`
 	Reason          string `yaml:"reason,omitempty"`
 }
 
@@ -58,15 +58,17 @@ func (s *Server) SlicerStatus(ctx context.Context, refresh bool) *mcp.CallToolRe
 		GUIRunning: install.GUIRunning, Reason: install.Reason,
 		ProfileSource: info.ProfileSource, ProjectsDir: info.ProjectsDir,
 		CatalogVersion: info.CatalogVersion, TooltipCoverage: info.TooltipCoverage,
+		DefaultPrinter: info.DefaultPrinter,
 	}
 	if info.DriftKnown {
 		n := len(info.Drift)
 		front.CatalogDrift = &n
 	}
-	return successResult(front, statusBody(install, front, info.DescriptionsNote, info.Drift, refresh))
+	return successResult(front, statusBody(info, front, refresh))
 }
 
-func statusBody(in slicer.Install, f statusFront, textsNote string, drift []string, refreshed bool) string {
+func statusBody(info StatusInfo, f statusFront, refreshed bool) string {
+	in, textsNote := info.Install, info.DescriptionsNote
 	var b strings.Builder
 	switch {
 	case !in.Found:
@@ -86,6 +88,9 @@ func statusBody(in slicer.Install, f statusFront, textsNote string, drift []stri
 		if f.ProfileVersion != "" {
 			fmt.Fprintf(&b, "Presets come from profile version %s (%s).\n", f.ProfileVersion, sourceText(f.ProfileSource))
 		}
+		if info.DefaultPrinterMissing {
+			fmt.Fprintf(&b, "The default printer `%s` is not among the installed presets: pass printer to create_project and list_presets, or set %s to an installed printer preset (list_presets with type printer and printer any shows them).\n", info.DefaultPrinter, domain.EnvPrinter)
+		}
 		if in.GUIRunning {
 			b.WriteString("The Creality Print window is open; that does not affect slicing here.\n")
 		}
@@ -95,7 +100,7 @@ func statusBody(in slicer.Install, f statusFront, textsNote string, drift []stri
 			fmt.Fprintf(&b, "Setting descriptions are not available (%s); describe_setting will say so.\n", textsNote)
 		}
 		if f.CatalogDrift != nil {
-			b.WriteString(driftLine(f.CatalogVersion, in.Version, drift))
+			b.WriteString(driftLine(f.CatalogVersion, in.Version, info.DriftModel, info.Drift))
 		}
 		b.WriteString("\nNext: get_guide with {\"topic\": \"start\"}, then create_project or open_project.")
 	}
@@ -106,9 +111,9 @@ func statusBody(in slicer.Install, f statusFront, textsNote string, drift []stri
 }
 
 // driftLine says whether the installed app sets settings the catalog lacks.
-func driftLine(catalogVersion, appVersion string, drift []string) string {
+func driftLine(catalogVersion, appVersion, model string, drift []string) string {
 	if len(drift) == 0 {
-		return "Catalog: version " + catalogVersion + " knows every setting the installed K2 presets set.\n"
+		return "Catalog: version " + catalogVersion + " knows every setting the installed " + strings.TrimPrefix(model, "Creality ") + " presets set.\n"
 	}
 	shown := drift[:min(len(drift), maxDriftKeys)]
 	line := fmt.Sprintf("Catalog drift: the installed app (%s) sets %d setting(s) that catalog %s does not know: %s", appVersion, len(drift), catalogVersion, strings.Join(shown, ", "))
@@ -149,6 +154,7 @@ type guideFront struct {
 var topicSummaries = map[string]string{
 	"start":                "the beginner flow from a model to G-code, with the calls",
 	"k2-combo":             "K2 facts, default presets, filament pitfalls",
+	"k2-plus":              "K2 Plus facts: bed, chamber, purge, presets, materials",
 	"multicolor-cfs":       "CFS slots, spool matching, colours, flush, prime tower, handoff to the printer",
 	"supports":             "when and how to enable supports",
 	"strength":             "walls, infill and where to spend material",

@@ -1,11 +1,11 @@
 # Multi-colour and the CFS
 
-For the K2 Combo with Creality Print 7.2, 7.3 or 8.0. The CFS holds four spools; the slicer decides which project filament prints where, and the printer decides which slot supplies it.
+For the K2 Combo and K2 Plus with Creality Print 7.2, 7.3 or 8.0. The CFS holds four spools; the slicer decides which project filament prints where, and the printer decides which slot supplies it.
 
 ## How it fits together
 
 - Each project filament is a slot in the project: index 1 is `T0`, index 2 is `T1`, and so on. The G-code says `T0`, `T1`; the printer maps those to CFS slots.
-- `multicolor_method` is 0 for the K2: the printer's own firmware performs the swaps. The slicer does not write the swap commands of the multi-material protocol.
+- `multicolor_method` is 0 for the K2: the printer's firmware swaps and purges. It is 1 for the K2 Plus: the G-code does both (see `k2-plus`).
 - The printer matches by filament type (exact string) and by colour. A tool with no matching spool cannot print.
 
 ## Before you slice: read the spools

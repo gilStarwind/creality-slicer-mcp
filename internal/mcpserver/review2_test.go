@@ -88,7 +88,7 @@ func TestRefreshDuringALoadKeepsTheNewInstall(t *testing.T) {
 			f.install.mu.Lock()
 			f.install.after = &newInstall
 			f.install.mu.Unlock()
-			e := newEnv(f.cfg.Deps.withDefaults(f.cfg))
+			e := newEnv(f.cfg.Deps.withDefaults(f.cfg), k2Printer)
 
 			readOld := make(chan struct{})
 			release := make(chan struct{})

@@ -11,6 +11,7 @@ import (
 	"github.com/sairaph/mcp-wizard/render"
 
 	"github.com/sairaph/creality-slicer-mcp/internal/catalog"
+	"github.com/sairaph/creality-slicer-mcp/internal/domain"
 	"github.com/sairaph/creality-slicer-mcp/internal/profiles"
 )
 
@@ -88,23 +89,35 @@ func (s *Server) listPresetsResult(ctx context.Context, in listPresetsInput, all
 	printer := strings.TrimSpace(deref(in.Printer))
 	filter := profiles.Filter{Source: deref(in.Source), FilamentType: strings.TrimSpace(deref(in.FilamentType))}
 	shown := printer
+	everyNozzle := func() {
+		filter.PrinterModel = s.env.printerModel(store)
+		shown = filter.PrinterModel + " (every nozzle)"
+		if filter.PrinterModel == "" {
+			// The configured default printer is not installed: list them all.
+			shown = fmt.Sprintf("any Creality printer (the default printer %q is not installed)", s.env.printer)
+		}
+	}
 	switch strings.ToLower(printer) {
 	case "":
 		if typ == profiles.TypePrinter {
-			filter.PrinterModel, shown = "Creality K2", "Creality K2 (every nozzle)"
+			everyNozzle()
 		} else {
-			filter.Printer, shown = k2Printer, k2Printer
+			filter.Printer, shown = s.env.printer, s.env.printer
 		}
 	case "any":
 		shown = "any Creality printer"
 	case "all":
-		filter.PrinterModel, shown = "Creality K2", "Creality K2 (every nozzle)"
+		everyNozzle()
 	default:
 		filter.Printer = printer
 	}
 	descs, err := store.List(typ, filter)
 	if err != nil {
 		if filter.Printer != "" {
+			if printer == "" && filter.Printer != k2Printer {
+				return notFound(fmt.Sprintf("The default printer %q is not installed", filter.Printer),
+					"Call list_presets with {\"type\": \"printer\"} to see the printer names and pass one as printer; the default is set by "+domain.EnvPrinter+" in this server's environment.")
+			}
 			return notFound(fmt.Sprintf("No printer preset %q", filter.Printer),
 				"Call list_presets with {\"type\": \"printer\"} to see the printer names, or pass printer \"any\".")
 		}

@@ -19,8 +19,12 @@ func (c SettingsCheck) Run(_ context.Context) doctor.Result {
 	if err != nil {
 		return doctor.Result{Name: c.Name(), Status: doctor.Fail, Detail: err.Error() + " (the MCP server will not start)"}
 	}
-	if settings.Cmd == "" {
-		return doctor.Result{Name: c.Name(), Status: doctor.OK, Detail: domain.EnvCmd + " is not set; Creality Print is detected"}
+	detail := domain.EnvCmd + " is not set; Creality Print is detected"
+	if settings.Cmd != "" {
+		detail = "Creality Print: " + settings.Cmd + " (from " + domain.EnvCmd + ")"
 	}
-	return doctor.Result{Name: c.Name(), Status: doctor.OK, Detail: "Creality Print: " + settings.Cmd + " (from " + domain.EnvCmd + ")"}
+	if settings.Printer != "" {
+		detail += "; default printer: " + settings.Printer + " (from " + domain.EnvPrinter + ")"
+	}
+	return doctor.Result{Name: c.Name(), Status: doctor.OK, Detail: detail}
 }

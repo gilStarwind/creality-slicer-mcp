@@ -33,7 +33,7 @@ func newServer(config Config, extra ...func(*Server)) *Server {
 	config.Deps = config.Deps.withDefaults(config)
 	srv := &Server{
 		config: config,
-		env:    newEnv(config.Deps),
+		env:    newEnv(config.Deps, config.Settings.DefaultPrinter()),
 		mcpServer: mcp.NewServer(
 			&mcp.Implementation{
 				Name:    domain.ServerName,
@@ -41,7 +41,7 @@ func newServer(config Config, extra ...func(*Server)) *Server {
 				Version: config.Version,
 			},
 			&mcp.ServerOptions{
-				Instructions: serverInstructions,
+				Instructions: instructions(config.Settings.Printer),
 				// The tools capability is advertised while the tool list is
 				// still empty, so clients can always list tools.
 				Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},

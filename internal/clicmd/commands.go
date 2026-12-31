@@ -116,7 +116,7 @@ const presetsUsage = "usage: creality-slicer-mcp presets <printer|process|filame
 func RunPresets(ctx context.Context, d Deps, args []string) int {
 	d = d.withDefaults()
 	fs := flag.NewFlagSet("presets", flag.ContinueOnError)
-	printer := fs.String("printer", "", "printer preset the presets must fit (default Creality K2 0.4 nozzle); any: every Creality preset; all: the K2 family")
+	printer := fs.String("printer", "", "printer preset the presets must fit (default Creality K2 0.4 nozzle, or "+domain.EnvPrinter+"); any: every Creality preset; all: every nozzle of the default printer's model")
 	filamentType := fs.String("filament-type", "", "only filament presets of this material, such as PLA")
 	source := fs.String("source", "", "system, user or all (default)")
 	// The type comes first (presets filament --printer any) or after the

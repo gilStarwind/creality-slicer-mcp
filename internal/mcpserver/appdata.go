@@ -14,6 +14,7 @@ import (
 	"github.com/sairaph/mcp-wizard/render"
 
 	"github.com/sairaph/creality-slicer-mcp/internal/applaunch"
+	"github.com/sairaph/creality-slicer-mcp/internal/profiles"
 	"github.com/sairaph/creality-slicer-mcp/internal/projects"
 	"github.com/sairaph/creality-slicer-mcp/internal/slicer"
 )
@@ -36,8 +37,14 @@ type StatusInfo struct {
 	// DescriptionsNote is why no descriptions are attached (only set when
 	// Creality Print was found and the catalog loaded).
 	DescriptionsNote string
-	// Drift lists the settings the installed K2 presets set that the catalog
-	// does not know; DriftKnown is false when that could not be checked.
+	// DefaultPrinter is the printer preset used where none is named, and
+	// DefaultPrinterMissing is true when the installed presets lack it.
+	DefaultPrinter        string
+	DefaultPrinterMissing bool
+	// DriftModel is the printer model whose presets Drift is about.
+	DriftModel string
+	// Drift lists the settings the installed presets of DriftModel set that the
+	// catalog does not know; DriftKnown is false when that could not be checked.
 	Drift      []string
 	DriftKnown bool
 }
@@ -49,7 +56,7 @@ func (s *Server) StatusInfo(ctx context.Context, refresh bool) (StatusInfo, erro
 	if err != nil {
 		return StatusInfo{}, err
 	}
-	info := StatusInfo{Install: install}
+	info := StatusInfo{Install: install, DefaultPrinter: s.env.printer}
 	if install.Found && install.ProfileRoot != "" {
 		info.ProfileSource = "data_dir"
 		if filepath.Clean(install.ProfileRoot) == filepath.Clean(filepath.Join(install.ResourcesDir(), "profiles")) {
@@ -58,6 +65,12 @@ func (s *Server) StatusInfo(ctx context.Context, refresh bool) (StatusInfo, erro
 	}
 	if dir, err := s.env.deps.ProjectsDir(); err == nil {
 		info.ProjectsDir = dir
+	}
+	if install.Found {
+		if store, serr := s.env.profileStore(ctx); serr == nil {
+			_, perr := store.Get(profiles.TypePrinter, s.env.printer)
+			info.DefaultPrinterMissing = perr != nil
+		}
 	}
 	cat, reason, cerr := s.env.catalog(ctx)
 	if cerr != nil {
@@ -70,13 +83,14 @@ func (s *Server) StatusInfo(ctx context.Context, refresh bool) (StatusInfo, erro
 	} else if install.Found {
 		info.DescriptionsNote = reason
 	}
-	// Catalog drift: settings the installed K2 presets set that the shipped
-	// catalog does not know.
+	// Catalog drift: settings the installed presets of the default printer's model
+	// set that the shipped catalog does not know.
 	if install.Found {
 		if store, serr := s.env.profileStore(ctx); serr == nil {
-			if keys, kerr := store.KeysSetBy(k2Model); kerr == nil && len(keys) > 0 {
-				info.Drift = cat.UnknownKeys(keys)
-				info.DriftKnown = true
+			if model := s.env.printerModel(store); model != "" {
+				if keys, kerr := store.KeysSetBy(model); kerr == nil && len(keys) > 0 {
+					info.Drift, info.DriftKnown, info.DriftModel = cat.UnknownKeys(keys), true, model
+				}
 			}
 		}
 	}

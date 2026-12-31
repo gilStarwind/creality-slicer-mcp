@@ -46,6 +46,15 @@ Rules for every call:
 - Pictures: get_view draws a plate from a named camera; the tools that change a project attach a small screenshot of the plate unless include_screenshot is false; the preview parameter of open_project is none or small (the thumbnail stored in the file), that of slice_project none, small or large.
 - Filament slots are numbered from 1 in the project tools; the slice handoff uses 0-based tool indexes.`
 
+// instructions are serverInstructions, with a line naming the default printer
+// when the server is set to one.
+func instructions(printer string) string {
+	if printer == "" {
+		return serverInstructions
+	}
+	return serverInstructions + "\n- This server is set to the printer " + printer + ": tools use it when no printer is given. Pick process and filament presets made for it."
+}
+
 // toolText is the text of one tool.
 type toolText struct {
 	Description string
@@ -105,11 +114,11 @@ var sharedParams = map[string]string{
 var toolTexts = map[string]toolText{
 	// Status and guidance.
 	"get_slicer_status": {
-		Description: `Report whether Creality Print is installed and usable: version, build, supported dialect, profile version and where the presets come from, whether its window is open, the projects folder, the settings catalog version and how many settings have a description from the installed app. Call it first. When the version is not 7.2, 7.3 or 8.0, settings, presets and guides still work but slicing does not. Pass refresh true to detect the install again after installing or updating it.`,
+		Description: `Report whether Creality Print is installed and usable: version, build, supported dialect, profile version and where the presets come from, whether its window is open, the default printer, the projects folder, the settings catalog version and how many settings have a description from the installed app. Call it first. When the version is not 7.2, 7.3 or 8.0, settings, presets and guides still work but slicing does not. Pass refresh true to detect the install again after installing or updating it.`,
 		Params:      map[string]string{"refresh": "detect Creality Print again and reload presets and descriptions (default false: use the result cached since the server started)"},
 	},
 	"get_guide": {
-		Description: `Read the guide: our own written workflows for slicing on a K2 or K2 Combo. Without arguments it lists the topics. Pass topic for a page: start (the whole flow with calls), k2-combo, multicolor-cfs (spool matching, flush, handoff to the printer), supports, strength, surface-quality, thin-features (tines, teeth, tips), speed-vs-quality, modifiers-and-ranges, multi-plate, calibration, troubleshooting (exit codes), gui-handoff (work only the app can do), glossary. Pass term alone to look a word up in the glossary. The same pages are installed as a skill.`,
+		Description: `Read the guide: our own written workflows for slicing on a K2, K2 Combo or K2 Plus. Without arguments it lists the topics. Pass topic for a page: start (the whole flow with calls), k2-combo, k2-plus, multicolor-cfs (spool matching, flush, handoff to the printer), supports, strength, surface-quality, thin-features (tines, teeth, tips), speed-vs-quality, modifiers-and-ranges, multi-plate, calibration, troubleshooting (exit codes), gui-handoff (work only the app can do), glossary. Pass term alone to look a word up in the glossary. The same pages are installed as a skill.`,
 		Params: map[string]string{
 			"topic": "topic name from the index (default: list the topics)",
 			"term":  "glossary word to look up; every entry whose term contains it is returned, ignoring case; use alone or with topic glossary",
@@ -118,7 +127,7 @@ var toolTexts = map[string]toolText{
 
 	// Settings.
 	"search_settings": {
-		Description: `Find settings by words in their key, label, area, choices or description. Each row: key, label, area (where the app shows it), unit, the K2 default and level, with the first sentence of the app's description under it. The K2 default is the value in the flattened Creality K2 0.4 nozzle, 0.20mm Standard and CR-PLA presets; a setting they do not set shows the catalog default, marked (catalog). Every word must appear (in the key, label, area, choices or description), so use one or two words; exact key or label matches rank first. Results are paged. Use describe_setting for one key's meaning, range and dependencies, and browse_settings to walk the areas.`,
+		Description: `Find settings by words in their key, label, area, choices or description. Each row: key, label, area (where the app shows it), unit, the default and level, with the first sentence of the app's description under it. The default is the value in the flattened presets of the default printer (Creality K2 0.4 nozzle with 0.20mm Standard and CR-PLA, unless the server is set to another printer); a setting they do not set shows the catalog default, marked (catalog). Every word must appear (in the key, label, area, choices or description), so use one or two words; exact key or label matches rank first. Results are paged. Use describe_setting for one key's meaning, range and dependencies, and browse_settings to walk the areas.`,
 		Params: map[string]string{
 			"query": "words to look for, such as wall loops or support angle (default: every setting the other filters allow)",
 			"area":  "GUI path prefix to search under, such as process/Quality or filament/Filament; browse_settings shows the paths",
@@ -140,10 +149,10 @@ var toolTexts = map[string]toolText{
 
 	// Presets.
 	"list_presets": {
-		Description: `List presets of one type with their key facts: process (layer height, walls, infill), filament (type, vendor, filament_id, nozzle temperature) or printer (nozzle, bed). By default only presets that fit Creality K2 0.4 nozzle are shown (printer presets: the K2 family). Filter by filament_type such as PLA or PETG, and by source system or user. Results are paged. Use get_preset to see every value.`,
+		Description: `List presets of one type with their key facts: process (layer height, walls, infill), filament (type, vendor, filament_id, nozzle temperature) or printer (nozzle, bed). By default only presets that fit the default printer are shown: Creality K2 0.4 nozzle, unless the server is set to another (get_slicer_status shows it); for type printer, every nozzle of its model. Filter by filament_type such as PLA or PETG, and by source system or user. Results are paged. Use get_preset to see every value.`,
 		Params: map[string]string{
 			"type":          "printer, process or filament",
-			"printer":       "printer preset the presets must fit (default Creality K2 0.4 nozzle); any lists presets of every Creality printer; all lists presets of every K2 nozzle size",
+			"printer":       "printer preset the presets must fit (default: the default_printer of get_slicer_status, Creality K2 0.4 nozzle unless set); any lists presets of every Creality printer; all lists presets of every nozzle size of the default printer's model",
 			"filament_type": "only filament presets of this material, such as PLA, PETG or ABS (default: all)",
 			"source":        "system (shipped with the app), user (yours) or all (default)",
 		},
@@ -162,8 +171,8 @@ var toolTexts = map[string]toolText{
 		Description: `Create a project: an empty plate with a printer, a process and one preset per filament slot. Projects live in this server's own store and become Creality Print 3MF files on export. Each filament needs a preset and a colour; a multi-colour print needs one entry per colour. Presets must fit the printer: an unknown or incompatible one returns the compatible names. Next: add_model, then update_settings if needed, then slice_project. Match the filament types to the spools loaded in the printer (get_guide topic multicolor-cfs), or pass spools straight from creality-k2-mcp get_filaments and let the presets be chosen.`,
 		Params: map[string]string{
 			"name":                "project name, as shown in list_projects (does not have to be unique: the id is)",
-			"printer":             "printer preset name (default Creality K2 0.4 nozzle)",
-			"process":             "process preset name (default: the printer's default process, 0.20mm Standard for the K2)",
+			"printer":             "printer preset name (default: the default_printer of get_slicer_status, Creality K2 0.4 nozzle unless set)",
+			"process":             "process preset name (default: the printer's default process, 0.20mm Standard for the K2 and K2 Plus)",
 			"filaments":           "filament slots in order; slot 1 is tool T0. Give filaments or spools, not both",
 			"filaments[].preset":  "filament preset name, as list_presets shows it, for example Hyper PLA @Creality K2 0.4 nozzle",
 			"filaments[].colour":  "colour as #RRGGBB, for example #FF0000",
@@ -178,7 +187,7 @@ var toolTexts = map[string]toolText{
 		},
 	},
 	"open_project": {
-		Description: `Import an existing Creality Print or Bambu-family 3MF project into the store as a new project. The source file is copied and never changed. Reports presets, filaments, plates, objects, objects with painted data (kept, but only the app can edit them) and warnings: another printer than the K2 family, a file from a newer app version, presets missing on this machine. A file with no project settings is refused: use create_project and add_model instead. With into set to a project id the file replaces that project instead (for a project saved in the app).`,
+		Description: `Import an existing Creality Print or Bambu-family 3MF project into the store as a new project. The source file is copied and never changed. Reports presets, filaments, plates, objects, objects with painted data (kept, but only the app can edit them) and warnings: another printer than the K2 or K2 Plus, a file from a newer app version, presets missing on this machine. A file with no project settings is refused: use create_project and add_model instead. With into set to a project id the file replaces that project instead (for a project saved in the app).`,
 		Params: map[string]string{
 			"path":    "absolute path of a .3mf project file",
 			"name":    "name for the new project (default: the file name); ignored with into",

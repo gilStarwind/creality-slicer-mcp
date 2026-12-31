@@ -145,6 +145,20 @@ func TestSettingsOnlyTextFeedback(t *testing.T) {
 	}
 }
 
+func TestSettingsPrinter(t *testing.T) {
+	t.Setenv(EnvCmd, "")
+	for value, want := range map[string]string{"": DefaultPrinter, "  ": DefaultPrinter, " Creality K2 Plus 0.4 nozzle ": "Creality K2 Plus 0.4 nozzle"} {
+		t.Setenv(EnvPrinter, value)
+		s, err := SettingsFromEnv()
+		if err != nil || s.DefaultPrinter() != want {
+			t.Errorf("%q: %q, %v (want %q)", value, s.DefaultPrinter(), err, want)
+		}
+		if set := strings.TrimSpace(value) != ""; (s.Printer != "") != set {
+			t.Errorf("%q: Printer = %q", value, s.Printer)
+		}
+	}
+}
+
 func TestResolveCmd(t *testing.T) {
 	root := t.TempDir()
 	bin := filepath.Join(root, "Creality Print.app", macAppExe)

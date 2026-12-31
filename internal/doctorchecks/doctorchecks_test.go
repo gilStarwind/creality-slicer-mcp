@@ -51,6 +51,15 @@ func TestSettingsCheck(t *testing.T) {
 	}
 }
 
+func TestSettingsCheckNamesTheDefaultPrinter(t *testing.T) {
+	t.Setenv(domain.EnvCmd, "")
+	t.Setenv(domain.EnvPrinter, "Creality K2 Plus 0.4 nozzle")
+	res := SettingsCheck{}.Run(context.Background())
+	if res.Status != doctor.OK || !strings.Contains(res.Detail, "default printer: Creality K2 Plus 0.4 nozzle (from "+domain.EnvPrinter+")") {
+		t.Errorf("%+v", res)
+	}
+}
+
 func TestDataDirCheckExistingFolder(t *testing.T) {
 	dir := t.TempDir()
 	res := DataDirCheck{Dir: dir}.Run(context.Background())

@@ -133,6 +133,7 @@ var snakeToken = regexp.MustCompile(`\b[a-z]+(?:_[a-z0-9]+)+\b`)
 // nor a parameter nor a catalog key: reply fields and product names.
 var otherWords = map[string]bool{
 	"tooltip_coverage": true,
+	"default_printer":  true,
 	"filament_id":      true,
 	// A client's server name, in the guide.
 	"creality_k2_mcp": true,
