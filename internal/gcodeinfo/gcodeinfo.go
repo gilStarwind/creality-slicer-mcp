@@ -554,14 +554,14 @@ func (c Config) Floats(key string, sep rune) ([]float64, error) {
 type FeatureUse struct {
 	// FilamentMM is the filament pushed per tool index (retracts not counted).
 	FilamentMM map[int]float64
-	// Seconds is the time of the feature's moves at their feed rates: the
-	// printing itself, not the tool changes and purges around it.
+	// Seconds is the time of the feature's extruding moves at their feed rates:
+	// the printing itself, not the travel, tool changes and purges around it.
 	Seconds float64
 }
 
 // FeatureUsage reads a G-code file and adds up what the moves tagged with the
-// ;TYPE: name (for example "Prime tower") use. Moves without an E word or
-// outside the feature are not counted.
+// ;TYPE: name (for example "Prime tower") use. Moves that push no
+// filament or are outside the feature are not counted.
 func FeatureUsage(path, feature string) (FeatureUse, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -586,9 +586,12 @@ func FeatureUsage(path, feature string) (FeatureUse, error) {
 		if !ok || mv.Feature != feature {
 			continue
 		}
-		if mv.E > 0 {
-			use.FilamentMM[mv.Tool] += mv.E
+		// The feature tag stays on through a tool change, so travel, wipes and the
+		// moves at the purge chute carry it too; only an extruding move prints.
+		if mv.E <= 0 {
+			continue
 		}
+		use.FilamentMM[mv.Tool] += mv.E
 		if mv.Speed > 0 {
 			use.Seconds += math.Hypot(mv.X1-mv.X0, mv.Y1-mv.Y0) / (mv.Speed / 60)
 		}
