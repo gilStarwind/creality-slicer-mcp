@@ -603,23 +603,43 @@ type Extrusion struct {
 	NetMM map[int]float64
 	// ToolSeq lists the T commands in order (the first one selects the first tool).
 	ToolSeq []int
+	// StartPurgeMM and ChangePurgeMM are the part of NetMM between "; FLUSH_START"
+	// and "; FLUSH_END", per tool index: the purge before the first tool change, and
+	// the purge of the tool changes.
+	StartPurgeMM  map[int]float64
+	ChangePurgeMM map[int]float64
+	// FlushMarkers is true when the file has any of those two comments, so an empty
+	// ChangePurgeMM means no purge and not an unknown one.
+	FlushMarkers bool
 }
 
 // ReadExtrusion adds up the E words of a G-code file per tool. On the K2 (7.3,
 // multicolor_method 0) the footer of a multi-colour file counts the purge of each
 // tool change too, and that purge is not in the E words (the printer's tool change
 // macro does it), so the footer minus NetMM is the flush the tower does not show.
-// Verified on K2 slices only: a printer that flushes inline in change_filament_gcode
-// (multicolor_method 1, the K2 Plus) is unverified, its E words may already hold
-// the purge and the difference would then be too small.
+// That does not hold for a printer that purges inline (multicolor_method 1, the K2
+// Plus, checked with 8.0): its start and change_filament_gcode purge with E words of
+// their own between "; FLUSH_START" and "; FLUSH_END", and the footer leaves out the
+// 40 mm that load the filament before each T command, so the difference is negative.
+// There ChangePurgeMM is the flush.
 func ReadExtrusion(path string) (Extrusion, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return Extrusion{}, err
 	}
 	defer f.Close()
-	out := Extrusion{NetMM: map[int]float64{}}
-	tool, lastAbs, absolute := 0, 0.0, false
+	out := Extrusion{NetMM: map[int]float64{}, StartPurgeMM: map[int]float64{}, ChangePurgeMM: map[int]float64{}}
+	tool, lastAbs, absolute, inFlush := 0, 0.0, false, false
+	push := func(mm float64) {
+		out.NetMM[tool] += mm
+		switch {
+		case !inFlush:
+		case len(out.ToolSeq) > 1:
+			out.ChangePurgeMM[tool] += mm
+		default:
+			out.StartPurgeMM[tool] += mm
+		}
+	}
 	lr := newLineReader(f, 0)
 	for {
 		line, _, _, err := lr.next()
@@ -628,6 +648,16 @@ func ReadExtrusion(path string) (Extrusion, error) {
 		}
 		if err != nil {
 			return out, err
+		}
+		// A FLUSH_END can come without a start: the K2 Plus template writes it for a
+		// change that purges nothing.
+		switch string(trimSpace(line)) {
+		case "; FLUSH_START":
+			inFlush, out.FlushMarkers = true, true
+			continue
+		case "; FLUSH_END":
+			inFlush, out.FlushMarkers = false, true
+			continue
 		}
 		line = trimSpace(stripComment(line))
 		if len(line) < 2 {
@@ -650,10 +680,10 @@ func ReadExtrusion(path string) (Extrusion, error) {
 					return
 				}
 				if absolute {
-					out.NetMM[tool] += v - lastAbs
+					push(v - lastAbs)
 					lastAbs = v
 				} else {
-					out.NetMM[tool] += v
+					push(v)
 				}
 			})
 		default:

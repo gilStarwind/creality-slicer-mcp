@@ -69,6 +69,8 @@ type slicePlateFront struct {
 	FlushG         float64 `yaml:"flush_g,omitempty"`
 	FlushChanges   int     `yaml:"flush_changes,omitempty"`
 	FlushEstimated bool    `yaml:"flush_estimated,omitempty"`
+	// StartPurgeG is the purge at the start of the print (K2 Plus, also with one filament).
+	StartPurgeG float64 `yaml:"start_purge_g,omitempty"`
 }
 
 type handoffFront struct {
@@ -260,7 +262,7 @@ func sliceReply(info *projects.Info, last *projects.LastSlice, warnings []string
 	for _, p := range last.Plates {
 		front.Plates = append(front.Plates, slicePlateFront{
 			Index: p.Plate, Bytes: p.Bytes, TimeS: p.TimeSeconds, TimeText: p.TimeText,
-			FilamentG: roundAll(p.FilamentG), TotalG: round2(p.TotalG), Layers: p.Layers, Objects: len(p.ExcludeNames), Multicolour: p.Multicolour, Changes: p.Changes, PrimeTowerG: round2(p.PrimeTowerG), PrimeTowerS: p.PrimeTowerS, FlushG: round2(p.FlushG), FlushChanges: p.FlushChanges, FlushEstimated: p.FlushEstimated,
+			FilamentG: roundAll(p.FilamentG), TotalG: round2(p.TotalG), Layers: p.Layers, Objects: len(p.ExcludeNames), Multicolour: p.Multicolour, Changes: p.Changes, PrimeTowerG: round2(p.PrimeTowerG), PrimeTowerS: p.PrimeTowerS, FlushG: round2(p.FlushG), FlushChanges: p.FlushChanges, FlushEstimated: p.FlushEstimated, StartPurgeG: round2(p.StartPurgeG),
 		})
 		h := handoffFront{Plate: p.Plate, GCodePath: p.GCodePath, UploadName: p.UploadName, ExcludeNames: p.ExcludeNames}
 		for _, t := range p.Tools {
@@ -972,9 +974,9 @@ func elapsedText(sec float64) string {
 	return durText(int(sec + 0.5))
 }
 
-// purgeLine says what a multi-colour plate spends besides its objects: the
-// prime tower and the flush of the filament changes. The flush is the G-code's
-// own number unless FlushEstimated.
+// purgeLine says what a plate spends besides its objects: the prime tower and the
+// flush of the filament changes, and the start purge of a printer whose G-code has
+// one. The flush is the G-code's own number unless FlushEstimated.
 func purgeLine(p projects.PlateResult) string {
 	var parts []string
 	if p.PrimeTowerG > 0 {
@@ -984,8 +986,13 @@ func purgeLine(p projects.PlateResult) string {
 		how := "from the G-code footer"
 		if p.FlushEstimated {
 			how = "estimate from the flush matrix"
+		} else if p.FlushInline {
+			how = "from the purge moves in the G-code"
 		}
 		parts = append(parts, fmt.Sprintf("flush about %.1f g over %d changes (%s)", p.FlushG, p.FlushChanges, how))
+	}
+	if p.StartPurgeG > 0 {
+		parts = append(parts, fmt.Sprintf("start purge %.1f g (every print on this printer, also with one filament)", p.StartPurgeG))
 	}
 	if len(parts) == 0 {
 		return ""

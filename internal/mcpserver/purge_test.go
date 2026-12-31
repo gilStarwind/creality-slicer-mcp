@@ -22,6 +22,10 @@ func TestPurgeLine(t *testing.T) {
 			t.Errorf("%q lacks %q", got, want)
 		}
 	}
+	got = purgeLine(projects.PlateResult{FlushG: 40.64, FlushChanges: 50, FlushInline: true, StartPurgeG: 0.79})
+	if want := "flush about 40.6 g over 50 changes (from the purge moves in the G-code), start purge 0.8 g (every print on this printer, also with one filament)"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
 }
 
 func TestSlotMap(t *testing.T) {
