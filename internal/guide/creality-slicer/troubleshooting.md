@@ -1,6 +1,6 @@
 # Troubleshooting
 
-Creality Print 7.2, 7.3 or 8.0. A failed slice comes back as a `slicer_error` (or `unavailable` when the install is unusable) with the exit code name, its meaning, a hint and the app's own output. Start from that text: a failed slice shows the last lines of the app's log and the path of the full log file, so read the tail before asking for more.
+Creality Print 7.2, 7.3 or 8.0. A failed slice comes back as a `slicer_error` (or `unavailable` when the install is unusable) with the exit code name, its meaning, a hint and the app's own output. Start from that text: a failed slice shows the last lines of the app's log and the path of the full log file, so read the tail before asking for more. check_project names most causes without slicing.
 
 ## Exit codes you may meet
 

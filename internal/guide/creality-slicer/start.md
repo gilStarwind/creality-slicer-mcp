@@ -44,6 +44,8 @@ The latest changes to a project can be taken back: undo_change undoes the last o
 
 ## 6. Slice
 
+Call check_project first: it lists what the slicer would refuse, and what it would get wrong without telling (an object off the plate is left out, a pause can land on another layer). Fix the problems it names.
+
 ```json
 {"project": "bracket", "plate": 0}
 ```

@@ -31,6 +31,22 @@ func partConfig(o *threemf.Object, p *threemf.Part) threemf.KVs {
 	return out
 }
 
+// usesOwnFilament reports whether something of an object prints with the filament
+// of the object itself: not when every normal part names its own (the slicer then
+// loads that one only).
+func usesOwnFilament(o *threemf.Object) bool {
+	normal := false
+	for _, p := range o.Parts {
+		if p.Subtype != threemf.SubtypeNormal {
+			continue
+		}
+		if normal = true; atoi0(partConfig(o, p).Value("extruder")) == 0 {
+			return true
+		}
+	}
+	return !normal
+}
+
 func atoi0(s string) int {
 	n, _ := strconv.Atoi(strings.TrimSpace(s))
 	return n
@@ -127,7 +143,7 @@ func (h *handle) purgeWarning(plate int, pr PlateResult) string {
 		// One object: the changes are the layer actions, by object changes nothing.
 		msg += fmt.Sprintf(" The waste comes from the %d layer filament change(s) of this plate: fewer changes, or a smaller flush_multiplier or flush matrix, reduce it.", n)
 	} else if h.plateObjectsUseOneFilament(plate) {
-		need := 2 * h.seqHalf(h.seqBoxes(plate))
+		need := 2 * h.seqHalf(h.seqBoxes(plate, true))
 		msg += fmt.Sprintf(" Each object here uses one filament, so printing by object removes the prime tower and most of this flush (a change between objects that use different filaments still flushes): update_settings {\"scope\":\"plate\",\"target\":\"%d\",\"values\":{\"print_sequence\":\"by object\"}} then slice_project with arrange true (by-object needs about %.0f mm between objects).", plate, need)
 	} else {
 		msg += " Printing by object would not remove it because the objects on this plate mix filaments."
@@ -177,12 +193,15 @@ func (h *handle) plateExtruders(plate int) (filaments []int, painted bool) {
 	seen := map[int]bool{}
 	for _, in := range pl.Instances {
 		o := h.p.Object(in.ObjectID)
-		if o == nil || seen[o.ID] {
+		if o == nil || seen[o.ID] || !h.printable(in.ObjectID, in.InstanceID) {
 			continue
 		}
 		seen[o.ID] = true
 		objExt := max(o.Extruder(), 1)
-		set[objExt] = true
+		ownUsed := usesOwnFilament(o)
+		if ownUsed {
+			set[objExt] = true
+		}
 		painted = painted || o.Painted().Color
 		// region reads the effective value of a key: the first of the layers
 		// that sets it, else the project.
@@ -223,14 +242,18 @@ func (h *handle) plateExtruders(plate int) (filaments []int, painted bool) {
 				role("solid_infill_filament")
 			}
 		}
-		region(o.Config)
+		if ownUsed {
+			region(o.Config)
+		}
 		for _, p := range o.Parts {
 			if cfg := partConfig(o, p); len(cfg) > 0 {
 				region(cfg, o.Config)
 			}
 		}
 		for _, r := range o.LayerRanges {
-			region(r.Options, o.Config)
+			if ownUsed || atoi0(r.Options.Value("extruder")) > 0 {
+				region(r.Options, o.Config)
+			}
 		}
 	}
 	for n := range set {

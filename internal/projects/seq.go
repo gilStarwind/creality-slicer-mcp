@@ -72,9 +72,14 @@ type seqBox struct {
 	z    float64 // height
 }
 
-func (h *handle) seqBoxes(plate int) []seqBox {
+// seqBoxes lists the objects of a plate. The ones that are switched off are left
+// out with printed: placement still keeps clear of them.
+func (h *handle) seqBoxes(plate int, printed bool) []seqBox {
 	var out []seqBox
 	for _, p := range h.plateInstances(plate) {
+		if printed && !h.printable(p.objectID, p.instanceID) {
+			continue
+		}
 		b, ok := bboxOf(p.m, p.transform)
 		if !ok {
 			continue
@@ -127,7 +132,7 @@ func (h *handle) seqGap(plate int) float64 {
 	if h.plateSequence(plate) != "by object" {
 		return 0
 	}
-	return 2*h.seqHalf(h.seqBoxes(plate)) + 1
+	return 2*h.seqHalf(h.seqBoxes(plate, false)) + 1
 }
 
 func rectDistance(a, b rect) float64 {
@@ -141,7 +146,7 @@ func (h *handle) seqIssues(plate int) []seqIssue {
 	if h.plateSequence(plate) != "by object" {
 		return nil
 	}
-	boxes := h.seqBoxes(plate)
+	boxes := h.seqBoxes(plate, true)
 	d := h.seqHalf(boxes)
 	need := 2 * d
 	var out []seqIssue
@@ -227,10 +232,18 @@ func (h *handle) plateFilamentCount(plate int) int {
 	slots := map[int]bool{}
 	for _, in := range pl.Instances {
 		if o := h.p.Object(in.ObjectID); o != nil {
-			slots[max(o.Extruder(), 1)] = true
+			if !h.printable(in.ObjectID, in.InstanceID) {
+				continue
+			}
+			if usesOwnFilament(o) {
+				slots[max(o.Extruder(), 1)] = true
+			}
 			for _, p := range o.Parts {
-				if n := atoi0(partConfig(o, p).Value("extruder")); n > 0 {
+				cfg := partConfig(o, p)
+				if n := atoi0(cfg.Value("extruder")); n > 0 {
 					slots[n] = true
+				} else if len(cfg) > 0 { // a modifier without a filament brings the object's own
+					slots[max(o.Extruder(), 1)] = true
 				}
 			}
 			for _, r := range o.LayerRanges {

@@ -336,8 +336,10 @@ func (s *Store) Slice(ref string, opts SliceOptions) (*SliceOutcome, error) {
 		skipped   []int // empty plates left out of a slice of every plate
 		crashFil  int   // filaments of the first multi-filament plate printed by layer (for the crash hint)
 		crashSeq  string
-		seqHint   string // the hint of a -63 failure (by object clearance)
-		logPath   string // the slicer's own log of this run
+		seqHint   string   // the hint of a -63 failure (by object clearance)
+		problems  []string // what the check found on the plates, for the hint of another failure
+		silent    []string // what it found that the slicer does not report
+		logPath   string   // the slicer's own log of this run
 		name      string
 	)
 	err = s.write(id, func(h *handle) error {
@@ -377,6 +379,12 @@ func (s *Store) Slice(ref string, opts SliceOptions) (*SliceOutcome, error) {
 			}
 			return invalidf("move an object onto the plate or choose another plate", "plate %d has no objects", opts.Plate)
 		}
+		found, err := h.runFindings(over)
+		if err != nil {
+			return err
+		}
+		problems = findingsFor(found, platesOut, Warning.Problem)
+		silent = findingsFor(found, platesOut, func(w Warning) bool { return silentCodes[w.Code] })
 		// The 7.3 command line fails (-50) when any plate it would slice is empty,
 		// so with an empty plate the plates that have objects are sliced one by one.
 		var plateList []int
@@ -436,9 +444,9 @@ func (s *Store) Slice(ref string, opts SliceOptions) (*SliceOutcome, error) {
 			}
 		}
 		if runErr != nil || !res.Outcome.OK {
-			return nil, withLog(slicerError(res, runErr, failureHint(s.cfg.Install.Dialect, res.Outcome, crashCtx{crashFil, crashSeq, seqHint})), logPath)
+			return nil, withLog(slicerError(res, runErr, failureHint(s.cfg.Install.Dialect, res.Outcome, crashCtx{crashFil, crashSeq, seqHint, problems})), logPath)
 		}
-		var notes []string
+		notes := append([]string(nil), silent...)
 		for _, p := range skipped {
 			notes = append(notes, fmt.Sprintf("plate %d skipped: no objects", p))
 		}
@@ -479,7 +487,7 @@ func (s *Store) Slice(ref string, opts SliceOptions) (*SliceOutcome, error) {
 		if _, still := s.running[id]; still {
 			s.running[id] = job.ID
 		}
-		s.recordHint(job.ID, crashCtx{crashFil, crashSeq, seqHint})
+		s.recordHint(job.ID, crashCtx{crashFil, crashSeq, seqHint, problems})
 		s.mu.Unlock()
 		if !opts.Background && opts.Wait > 0 {
 			// Wait for the job in the foreground up to Wait; a slice that takes
@@ -534,6 +542,7 @@ type crashCtx struct {
 	filaments int
 	sequence  string
 	seqHint   string
+	problems  []string
 }
 
 // failureHint is the extra hint of a failed slice: the crash of 7.2 on several
@@ -544,6 +553,11 @@ func failureHint(dialect string, o slicer.Outcome, c crashCtx) string {
 	}
 	if o.Name == "OBJECT_COLLISION_IN_SEQ_PRINT" {
 		return c.seqHint
+	}
+	// The slicer ended with one of its own codes: what the check of the project
+	// found says more than the general hint of that code.
+	if o.Code == slicer.OutcomeFailed && len(c.problems) > 0 {
+		return strings.TrimSpace(o.Hint + " Found in the project: " + strings.Join(firstN(c.problems, 4), "; ") + ellipsis(len(c.problems), 4) + ". check_project lists everything.")
 	}
 	return ""
 }
@@ -658,7 +672,7 @@ func (s *Store) postProcess(id, projectName string, req slicer.SliceRequest, res
 		// emits them only in the by layer branch).
 		// Only the sequential branch (by object with more than one object instance,
 		// GCode.cpp:5567) skips them; one object takes the normal path.
-		if pl := snap.p.Plate(plate); snap.plateSequence(plate) == "by object" && pl != nil && len(pl.Instances) > 1 {
+		if snap.plateSequence(plate) == "by object" && snap.printedCount(plate) > 1 {
 			for i := range pr.Actions {
 				pr.Actions[i].Found, pr.Actions[i].Empty, pr.Actions[i].ByObject = false, "", true
 			}

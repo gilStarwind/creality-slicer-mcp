@@ -2,7 +2,7 @@
 
 [Back to README](../README.md) · [Installation](installation.md) · [Configuration](configuration.md)
 
-Creality Slicer MCP exposes 33 tools, grouped below by task: the first seven read the settings catalog, the guide and the installed Creality Print's presets and change nothing; the project tools change only this server's own projects store; the slicing tools run the installed Creality Print. Nothing here talks to a printer. Every tool carries a title and behaviour hints (read-only, changing, destructive) that clients use for approval prompts, and the server sends short instructions that name the rules shared by all tools: paths, the store, the printer handoff and never guessing a setting key. The `creality-slicer` guide skill (see [installation](installation.md#what-is-written-where)) holds the same pages `get_guide` serves.
+Creality Slicer MCP exposes 34 tools, grouped below by task: the first seven read the settings catalog, the guide and the installed Creality Print's presets and change nothing; the project tools change only this server's own projects store; the slicing tools run the installed Creality Print. Nothing here talks to a printer. Every tool carries a title and behaviour hints (read-only, changing, destructive) that clients use for approval prompts, and the server sends short instructions that name the rules shared by all tools: paths, the store, the printer handoff and never guessing a setting key. The `creality-slicer` guide skill (see [installation](installation.md#what-is-written-where)) holds the same pages `get_guide` serves.
 
 Conventions shared by the tools:
 
@@ -142,7 +142,7 @@ Show one project as text: no pictures (for those see `get_view`).
 
 - `project` (string, required).
 
-The front matter has the project fields, `printer`, `process`, `filaments`, `plates` (`index`, `name`, `objects`, `bed_type`, `first_layer_bed_c` (the first-layer bed temperature of every filament on the plate's bed type, one entry per filament; 0 means the filament does not support that plate type), `print_sequence`, `locked`), `overrides` (settings changed from the presets) and `last_slice`. The body lists filaments, plates, objects (name, id, plate, size in mm, position, rotation, filament, override count, parts, and the exclusion label once the project was sliced), the parts of each object (modifier, negative part, support enforcer or blocker) with kind, name, size and centre on the plate, the changed settings and warnings: an object outside the bed, `sequence_clearance` (a plate printed by object whose objects are too close or too tall for the extruder clearance, with the distance needed), `v72_by_layer_crash` (Creality Print 7.2 with two or more filaments on a plate printed by layer) and `range_no_layer_height` (a height range without `layer_height`). It ends with a `Next:` line that suggests `get_view`.
+The front matter has the project fields, `printer`, `process`, `filaments`, `plates` (`index`, `name`, `objects`, `bed_type`, `first_layer_bed_c` (the first-layer bed temperature of every filament on the plate's bed type, one entry per filament; 0 means the filament does not support that plate type), `print_sequence`, `locked`), `overrides` (settings changed from the presets) and `last_slice`. The body lists filaments, plates, objects (name, id, plate, size in mm, position, rotation, filament, override count, parts, and the exclusion label once the project was sliced), the parts of each object (modifier, negative part, support enforcer or blocker) with kind, name, size and centre on the plate, the changed settings and warnings (see `check_project` for the list), among them `sequence_clearance` (a plate printed by object whose objects are too close or too tall for the extruder clearance, with the distance needed), `v72_by_layer_crash` (Creality Print 7.2 with two or more filaments on a plate printed by layer) and `range_no_layer_height` (a height range without `layer_height`). It ends with a `Next:` line that suggests `get_view`.
 
 ### `get_view`
 
@@ -262,7 +262,7 @@ The front matter has `object` and `ranges` (the count). The body notes each rang
 Replace the actions of a plate: a pause, a colour change or tool change to a filament slot, or custom G-code at a height.
 
 - `project` (string, required), `plate` (integer, optional, default 1).
-- `actions` (list, required): each `{z or layer, type, filament, gcode}` with `type` `pause` | `color_change` | `tool_change` | `custom`. A layer number (from 1) is converted to a height with the project's layer heights. `filament` is the slot to change to (required for `tool_change`, 1 to the number of filaments); `gcode` is for `custom`. Creality Print writes no colour change G-code (the emitter of M600 is disabled in 7.3), so a `color_change` is always stored as a `tool_change` to `filament` (with the filament colour, the plate set to the multi extruder mode) and the reply says so; `filament` is required and the project needs two or more filaments (otherwise it is refused). Creality Print applies layer filament changes only when every object on the plate prints with one filament (ToolOrdering: one object extruder in total); on a plate whose objects use more, nothing is refused but the reply and `get_project` carry the warning `layer_tool_change_ignored`: put the objects that change filament on their own plate, or give them all the same filament. The list replaces the current one.
+- `actions` (list, required): each `{z or layer, type, filament, gcode}` with `type` `pause` | `color_change` | `tool_change` | `custom`. A layer number (from 1) is converted to the height where that layer of the plate ends, with height ranges and the objects' own layer heights counted (with a raft, a variable layer height or several objects printed one by one, only the project's layer heights are used). A `z` between two layers takes effect at the next layer up, and the reply says so; a layer has room for one filament change and one other action. `filament` is the slot to change to (required for `tool_change`, 1 to the number of filaments); `gcode` is for `custom`. Creality Print writes no colour change G-code (the emitter of M600 is disabled in 7.3), so a `color_change` is always stored as a `tool_change` to `filament` (with the filament colour, the plate set to the multi extruder mode) and the reply says so; `filament` is required and the project needs two or more filaments (otherwise it is refused). Creality Print applies layer filament changes only when every object on the plate prints with one filament (ToolOrdering: one object extruder in total); on a plate whose objects use more, nothing is refused but the reply and `get_project` carry the warning `layer_tool_change_ignored`: put the objects that change filament on their own plate, or give them all the same filament. The list replaces the current one.
 
 The front matter has `plate` and `actions` (the count).
 
@@ -323,6 +323,23 @@ Delete a project's folder from the store, with the G-code of its slices. Exporte
 ## Slicing
 
 Slicing runs the installed Creality Print (7.2, 7.3 or 8.0; 8.0 and 7.3 preferred and needing nothing extra from the user; other versions give an `unavailable` error) and writes G-code into the project folder. The tools never print: the reply carries what the `creality-k2-mcp` server needs.
+
+### `check_project`
+
+Look a project over before slicing it. Nothing is sliced or changed.
+
+- `project` (string, required).
+
+The front matter has the project fields, `ready` (true when there is no problem), `problems` and `notes` (each `code` and `plate`). The body gives the text of each. A problem makes Creality Print refuse the plate or print something else than the project says:
+
+- place: `outside_bed` (crossing the edge, too tall, or completely off the plate or on no plate, which the slicer leaves out without an error), `floating` (starts above the bed without support), `objects_overlap` (the shapes run into each other, not only their boxes; an object with a negative part is not checked for this), `sequence_clearance`, `tower_overlap`, `tower_outside`;
+- settings: `filament_temperatures` (materials the slicer does not mix by layer, such as PLA with ABS), `bed_type_unsupported`, `layer_height_nozzle`, `vase_by_layer`, `range_no_layer_height`, `v72_by_layer_crash`;
+- layer actions: `action_lost` (above the last layer, or more than one at a layer), `action_above_model`, `layer_tool_change_ignored`, `layer_actions_by_object`, `pause_gcode_empty`, `template_gcode_empty`, `color_change_no_gcode`, `change_filament_gcode_empty`;
+- content: `missing_filament`, `typed_nozzles`, `no_settings`, `no_objects`, `nothing_printable` (every object of a plate is switched off in the app).
+
+Notes need no fix by themselves: `not_printable` (switched off in the app), `overlap_not_checked` (very fine meshes), `tower_near` (the size of the prime tower is known only after slicing), `missing_preset` and `incompatible_presets` (the project file holds the settings and slices), or `action_between_layers`: an action whose height is not the top of a layer happens at the next layer up, and the note says which. The check does not judge overhangs, thin walls or adhesion.
+
+`get_project` shows the same findings as warnings, a change names the ones it introduces, and `slice_project` names those the slicer passes over in silence and adds the problems to the hint of a failed slice.
 
 ### `slice_project`
 
