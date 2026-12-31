@@ -72,6 +72,9 @@ type PlateResult struct {
 	// Bed is the printable area the plate was sliced with; empty for a slice
 	// made before it was recorded.
 	Bed render.Rect
+	// Times splits TimeSeconds over what the printer does, the longest first; empty
+	// for a slice made before it was recorded (Report fills it in).
+	Times []TimePart
 	// PrimeTowerG and PrimeTowerS are the filament and the printing time of the
 	// prime tower (by layer, several filaments); zero without one. The time is
 	// the tower's own moves, so the real cost with the tool changes is higher.
@@ -93,6 +96,15 @@ type PlateResult struct {
 	// Overrides are the plate, object, part and height range settings at the time
 	// of the slice (the project copy the slicer read is deleted).
 	Overrides *OverridesReport
+}
+
+// TimePart is the share of the printing time that one kind of move takes: a
+// feature as the slicer names it (Outer wall), or one of gcodeinfo's Time names.
+type TimePart struct {
+	Feature string
+	Seconds float64
+	Grams   float64 // filament printed
+	LenMM   float64 // path length
 }
 
 // LastSlice is the record of the last successful slice, kept in job.json.
@@ -686,7 +698,13 @@ func (s *Store) postProcess(id, projectName string, req slicer.SliceRequest, res
 			}
 		}
 		pr.Bed = bedOf(sp.Settings)
-		pr.PrimeTowerG, pr.PrimeTowerS = primeTower(file, sum)
+		// A split that cannot be read costs the slice nothing else.
+		pr.Times, _ = timeParts(file, sum)
+		for _, t := range pr.Times {
+			if t.Feature == "Prime tower" {
+				pr.PrimeTowerG, pr.PrimeTowerS = t.Grams, int(t.Seconds+0.5)
+			}
+		}
 		fl := flushCost(file, sum, sp.Settings)
 		pr.FlushG, pr.FlushChanges, pr.FlushEstimated, pr.FlushInline, pr.StartPurgeG = fl.grams, fl.changes, fl.estimated, fl.inline, fl.startGrams
 		pr.PurgeWarning = snap.purgeWarning(plate, pr)
@@ -971,6 +989,9 @@ func (s *Store) Report(ref string, plate int) (*SliceReport, error) {
 		if err != nil {
 			return nil, notFoundf("slice again", "the G-code of plate %d is gone: %v", plate, err)
 		}
+		if p.Times == nil {
+			p.Times, _ = timeParts(p.GCodePath, sum)
+		}
 		sum.Config = nil
 		sum.TotalFilamentChange = p.Changes // one source for the count of filament changes (D4)
 		r := &SliceReport{ProjectID: id, Revision: p.Revision, Stale: m.plateStale(p), Plate: p, Summary: sum, Warnings: m.LastSlice.Warnings}
@@ -1065,21 +1086,18 @@ func (s *Store) sliceGuard(id string) (unlock func(), err error) {
 	return func() { _ = fl.Unlock() }, nil
 }
 
-// primeTower is what the prime tower of a sliced plate costs: grams (from the
-// filament diameter and density of each tool) and printing seconds.
-func primeTower(file string, sum gcodeinfo.Summary) (grams float64, seconds int) {
-	has := false
-	for _, f := range sum.Features {
-		has = has || f == "Prime tower"
-	}
-	if !has {
-		return 0, 0
-	}
-	use, err := gcodeinfo.FeatureUsage(file, "Prime tower")
+// timeParts splits the printing time of a sliced plate and weighs the filament of
+// each part.
+func timeParts(file string, sum gcodeinfo.Summary) ([]TimePart, error) {
+	ft, err := gcodeinfo.FeatureTimes(file, sum)
 	if err != nil {
-		return 0, 0
+		return nil, err
 	}
-	return filamentGrams(use.FilamentMM, sum), int(use.Seconds + 0.5)
+	out := make([]TimePart, len(ft))
+	for i, f := range ft {
+		out[i] = TimePart{Feature: f.Feature, Seconds: f.Seconds, Grams: filamentGrams(f.E, sum), LenMM: f.LenMM}
+	}
+	return out, nil
 }
 
 // filamentGrams weighs millimetres of filament per tool with the diameter and

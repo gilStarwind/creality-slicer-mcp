@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"os"
 	"regexp"
 	"strconv"
@@ -547,56 +546,6 @@ func (c Config) Floats(key string, sep rune) ([]float64, error) {
 		out = append(out, v)
 	}
 	return out, nil
-}
-
-// FeatureUse is the filament and the print time of the moves of one ;TYPE:
-// feature (the prime tower, say), per tool.
-type FeatureUse struct {
-	// FilamentMM is the filament pushed per tool index (retracts not counted).
-	FilamentMM map[int]float64
-	// Seconds is the time of the feature's extruding moves at their feed rates:
-	// the printing itself, not the travel, tool changes and purges around it.
-	Seconds float64
-}
-
-// FeatureUsage reads a G-code file and adds up what the moves tagged with the
-// ;TYPE: name (for example "Prime tower") use. Moves that push no
-// filament or are outside the feature are not counted.
-func FeatureUsage(path, feature string) (FeatureUse, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return FeatureUse{}, err
-	}
-	defer f.Close()
-	use := FeatureUse{FilamentMM: map[int]float64{}}
-	state := newMotionState()
-	lr := newLineReader(f, 0)
-	for {
-		line, _, _, err := lr.next()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return use, err
-		}
-		if len(line) == 0 {
-			continue
-		}
-		mv, ok := state.apply(line)
-		if !ok || mv.Feature != feature {
-			continue
-		}
-		// The feature tag stays on through a tool change, so travel, wipes and the
-		// moves at the purge chute carry it too; only an extruding move prints.
-		if mv.E <= 0 {
-			continue
-		}
-		use.FilamentMM[mv.Tool] += mv.E
-		if mv.Speed > 0 {
-			use.Seconds += math.Hypot(mv.X1-mv.X0, mv.Y1-mv.Y0) / (mv.Speed / 60)
-		}
-	}
-	return use, nil
 }
 
 // Extrusion is what the G-code itself pushes, per tool, and the order of the

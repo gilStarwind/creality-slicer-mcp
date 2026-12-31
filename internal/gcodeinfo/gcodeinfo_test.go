@@ -540,52 +540,6 @@ func TestPrimeTowerOnLayerOne73(t *testing.T) {
 	}
 }
 
-func TestFeatureUsagePrimeTower(t *testing.T) {
-	use, err := FeatureUsage(twoFilaments73, "Prime tower")
-	if err != nil {
-		t.Fatal(err)
-	}
-	total := 0.0
-	for _, mm := range use.FilamentMM {
-		total += mm
-	}
-	if total < 100 || use.Seconds <= 0 {
-		t.Fatalf("prime tower usage %+v", use)
-	}
-	none, err := FeatureUsage(oneFilament73, "Prime tower")
-	if err != nil || len(none.FilamentMM) != 0 || none.Seconds != 0 {
-		t.Fatalf("one filament: %+v %v", none, err)
-	}
-}
-
-// The tag of the tower stays on during a tool change: the travel to the chute, the
-// purge, the nozzle wiping and a wipe that retracts are not tower printing.
-func TestFeatureUsageTimesOnlyExtrudingMoves(t *testing.T) {
-	use, err := FeatureUsage(write(t, `M83
-T0
-;TYPE:Prime tower
-G1 X0 Y0 F6000
-G1 X60 E3 F600
-G1 X50 E-1 F600
-G1 X0 Y345 F12000
-T1
-G1 E90 F573
-G0 X160 F12000
-G2 I4 J0 P1 F10000
-G1 X0 Y0 F6000
-G1 X0 Y30 E2 F600
-;TYPE:Outer wall
-G1 X100 E5 F600
-`), "Prime tower")
-	if err != nil {
-		t.Fatal(err)
-	}
-	// 60 mm and 30 mm at 10 mm/s.
-	if math.Abs(use.Seconds-9) > 1e-9 || len(use.FilamentMM) != 2 || use.FilamentMM[0] != 3 || use.FilamentMM[1] != 2 {
-		t.Fatalf("%+v, want 9 s, 3 mm of T0 and 2 mm of T1", use)
-	}
-}
-
 // The footer of a multi-colour file counts the purge of every tool change, which
 // is not in the E words: footer minus E words is the flush (56 cm3 here, the
 // flush matrix 190 and 670 times the multiplier 1.3 times 50 changes each way).

@@ -20,7 +20,25 @@ The project as it is now is always the first row. Nothing in the project changes
 
 ## Where the time goes
 
-Read the slice result: `time_text` for the total, and get_slice_report `section` `layers` for the layer count. Time is roughly: number of layers, times perimeter length, times number of walls, plus infill, plus travel, plus colour changes.
+Call get_slice_report with `section` `time` before you change anything: it splits the print time over walls, infill, travel, filament changes and the rest, with the grams and the average speed of each. Work on the largest lines; halving a line of 4% saves 2%.
+
+| Large line | What answers to it |
+|---|---|
+| Sparse infill | `sparse_infill_density`, `sparse_infill_pattern`, `sparse_infill_speed` |
+| Internal solid infill | `top_shell_layers`, `bottom_shell_layers`, `internal_solid_infill_speed` |
+| Outer wall, Inner wall | `layer_height`, `wall_loops`, then the wall speeds |
+| Top or Bottom surface | `top_surface_speed`, `initial_layer_infill_speed` |
+| Bridge, Internal Bridge | `bridge_speed`, `internal_bridge_speed` |
+| Support | see `supports` |
+| Travel, Retraction | many small islands: turn the part, or print fewer at once |
+| Filament change, Prime tower | fewer changes, see `multicolor-cfs` |
+| Gap infill | `gap_infill_speed`; thin walls and narrow gaps cause it |
+| Floating vertical shell | `ensure_vertical_shell_thickness`; comes with sloped walls |
+| Overhang wall, Brim | small on most parts; leave them |
+| Start, end and custom G-code | fixed per print: put more parts on one plate |
+| Chamber heating | nothing: about 12 minutes that the slicer adds to its estimate for a hot chamber (ABS, ASA), the same at 50 and 60 C |
+
+An average speed far under the speed setting usually means short moves, the flow limit or the slow-down for cooling (`slow_down_layer_time`), and then a higher speed setting does not help. The first layer and overhangs have speeds of their own.
 
 Colour changes are expensive on the K2: each swap costs purge and travel to the prime tower. A multi-colour job with many swaps can take longer than the printing itself. Group colours by height where you can, and keep the number of changes down.
 
@@ -45,7 +63,7 @@ In 7.2 these are mostly locked or clamped to what the machine supports. You cann
 
 ## Slow for no visible reason
 
-A low `filament_max_volumetric_speed` in the filament preset is the usual reason a print is slower than expected. Read it with get_preset and compare it with the speeds in the sliced result (get_slice_report).
+A low `filament_max_volumetric_speed` in the filament preset is the usual reason a print is slower than expected. Read it with get_preset and compare it with the speeds in the sliced result (get_slice_report `section` `time`).
 
 ## Recipes
 
@@ -59,4 +77,4 @@ Quality: the `0.12mm Standard` process and `outer_wall_speed` 40.
 
 ## Check
 
-After slicing, compare `time_s` and `total_g`. If time did not fall as expected, look at the layer count and the number of tool changes first.
+After slicing, compare `time_s` and `total_g`. If time did not fall as expected, look at the `time` section and the number of tool changes first; compare_slices lists the features that gained or lost time.

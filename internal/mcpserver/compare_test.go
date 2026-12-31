@@ -69,6 +69,30 @@ func TestCompareReplyNumbers(t *testing.T) {
 	contains(t, "no baseline", textOf(t, compareReply(info, c)), "slow | 1h 30m 00s | 45.0 |")
 }
 
+// The reply names the features that gained or lost time, the largest first, and
+// leaves out what the split cannot tell from noise.
+func TestCompareReplyNamesTheFeaturesThatChanged(t *testing.T) {
+	row := func(name string, total int, times ...projects.TimePart) projects.CompareRow {
+		return projects.CompareRow{Name: name, Result: &projects.PlateResult{TimeSeconds: total, Times: times}}
+	}
+	part := func(name string, s float64) projects.TimePart { return projects.TimePart{Feature: name, Seconds: s} }
+	info := &projects.Info{ID: "p-1", Revision: 3}
+	c := &projects.Comparison{ProjectID: "p-1", Revision: 3, Plate: 1, Rows: []projects.CompareRow{
+		row("current", 3600, part("Outer wall", 2000), part("Sparse infill", 1500), part("Travel", 100)),
+		row("other", 3500, part("Outer wall", 2300), part("Support", 600), part("Travel", 130), part("Sparse infill", 470)),
+		row("near", 3590, part("Outer wall", 1990), part("Sparse infill", 1500), part("Travel", 100)),
+	}}
+	out := textOf(t, compareReply(info, c))
+	contains(t, "reply", out, "other | Sparse infill -17m 10s, Support +10m 00s, Outer wall +5m 00s\n")
+	if strings.Contains(out, "near | Outer wall") || strings.Contains(out, "Travel") {
+		t.Errorf("a difference under 1%% of the print is listed:\n%s", out)
+	}
+	c.Rows[1].Result.Times = nil // no split: no claim that everything is gone
+	if out := textOf(t, compareReply(info, c)); strings.Contains(out, "Where the time changes") {
+		t.Errorf("differences without a split:\n%s", out)
+	}
+}
+
 func textOf(t *testing.T, res *toolResult) string {
 	t.Helper()
 	var b strings.Builder
