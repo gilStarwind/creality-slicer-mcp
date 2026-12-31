@@ -132,7 +132,7 @@ func (s *Server) addModel(ctx context.Context, _ *mcp.CallToolRequest, in addMod
 		return fail, nil, nil
 	}
 	before := warnCodesBefore(be, in.Project)
-	req := projects.AddModelRequest{Path: in.Path, Name: deref(in.Name), Rotation: rot3(in.Rotation), LayFlat: false, Objects: in.Objects, Names: in.Names, KeepPositions: boolOr(in.KeepPositions, false)}
+	req := projects.AddModelRequest{Path: in.Path, Name: deref(in.Name), Rotation: rot3(in.Rotation), KeepRotation: in.Rotation != nil, LayFlat: false, Objects: in.Objects, Names: in.Names, KeepPositions: boolOr(in.KeepPositions, false)}
 	req.X, req.Y, req.Z = xyz(in.Position)
 	if in.Plate != nil {
 		req.Plate = *in.Plate

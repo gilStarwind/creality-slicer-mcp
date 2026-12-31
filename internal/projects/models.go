@@ -5,6 +5,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -37,6 +38,9 @@ type AddModelRequest struct {
 	Z *float64
 	// Rotation is Euler degrees applied about X, then Y, then Z.
 	Rotation [3]float64
+	// KeepRotation says that Rotation was asked for: the placement never turns the
+	// objects to make them fit. A Rotation other than zero says so too.
+	KeepRotation bool
 	// Scale per axis; a zero axis means 1. ScaleAll multiplies all three.
 	Scale    [3]float64
 	ScaleAll float64
@@ -493,6 +497,59 @@ func (s *Store) AddModel(ref string, req AddModelRequest) (*AddModelResult, erro
 		if plateFor != 0 && h.p.Plate(plateFor) == nil {
 			return notFoundf("call get_project to see the plates", "project %s has no plate %d", h.id, plateFor)
 		}
+		// add puts one object on a plate, its transform relative to the plate.
+		add := func(name string, m *mesh.Mesh, T mesh.Matrix, plate int) (int, error) {
+			abs := h.absolute(T, plate)
+			o, err := h.p.AddObject(threemf.ObjectSpec{Name: name, Mesh: m, Transform: &abs, Extruder: slot, Plate: plate})
+			if err != nil {
+				return 0, invalidf("", "adding %q failed: %v", name, err)
+			}
+			for _, key := range sortedKeys(keysOf(ov)) {
+				if err := h.p.SetObjectOverride(o.ID, key, ov[key]); err != nil {
+					return 0, errf(CodeInternal, "", "%v", err)
+				}
+			}
+			addedIDs = append(addedIDs, o.ID)
+			h.touchPlate(plate)
+			return o.ID, nil
+		}
+		// The objects placed automatically so far, and from the first one that does
+		// not fit as a box (full) the ones that are still to be placed.
+		var auto, rest []newObject
+		var full *Error
+		total := copies * len(items)
+		where := "any plate"
+		if plateFor != 0 {
+			where = fmt.Sprintf("plate %d", plateFor)
+		}
+		// refuse is the answer when not everything fits; found is how many do, or 0
+		// when that was not worked out.
+		refuse := func(found int) error {
+			if total == 1 {
+				return full
+			}
+			kept := req.Rotation != [3]float64{} || req.KeepRotation
+			byLayer := slices.ContainsFunc(h.p.Plates, func(pl *threemf.Plate) bool {
+				return (plateFor == 0 || pl.Index == plateFor) && h.plateSequence(pl.Index) != "by object"
+			})
+			for i, a := range rest {
+				if i > 0 && a.m == rest[i-1].m || !h.tooLarge(part{a.m, a.l, h.needsBox(nil, ov)}, byLayer && !kept) {
+					continue
+				}
+				b, _ := bboxOf(a.m, a.l)
+				s := size3(b)
+				return conflictf("scale it down, or leave it out", "%s (%.1f x %.1f mm) does not fit on %s, even an empty one, with a %g mm margin to the bed edge", a.name, s[0], s[1], where, PlacementMargin)
+			}
+			e := *full
+			e.Message = fmt.Sprintf("the %d objects do not all fit on %s with a %g mm gap between objects and a %g mm margin to the bed edge", total, where, PlacementGap, PlacementMargin)
+			if found > 0 {
+				e.Message += fmt.Sprintf(": there is room for %d of them", found)
+			}
+			if byLayer && kept {
+				e.Hint = "leave rotation out if the copies may be turned about Z, or " + e.Hint
+			}
+			return &e
+		}
 		for i, it := range items {
 			base := req.Name
 			if len(req.Names) > 0 {
@@ -529,6 +586,17 @@ func (s *Store) AddModel(ref string, req AddModelRequest) (*AddModelResult, erro
 				if copies > 1 {
 					name = fmt.Sprintf("%s_%d", base, k+1)
 				}
+				z := 0.0
+				if req.Z != nil {
+					z = *req.Z
+				}
+				fresh := newObject{name: name, m: it.Mesh, l: L.Then(mesh.Translate(0, 0, z-float64(bb.Min[2])))}
+				if full != nil {
+					if rest = append(rest, fresh); len(rest) > maxPacked {
+						return refuse(0)
+					}
+					continue
+				}
 				plate := plateFor
 				var cx, cy float64
 				if req.X != nil || req.KeepPositions {
@@ -559,32 +627,105 @@ func (s *Store) AddModel(ref string, req AddModelRequest) (*AddModelResult, erro
 						}
 					}
 					if !placed {
-						where := "any plate"
-						if plateFor != 0 {
-							where = fmt.Sprintf("plate %d", plateFor)
-						}
-						return conflictf("add a plate with manage_plates, remove objects, or scale the model down",
+						full = conflictf("add a plate with manage_plates, remove objects, or scale the model down",
 							"%s (%.1f x %.1f mm) does not fit on %s with a %g mm gap between objects and a %g mm margin to the bed edge", name, size[0], size[1], where, PlacementGap, PlacementMargin)
+						rest = append(rest, fresh)
+						continue
 					}
 				}
-				z := 0.0
-				if req.Z != nil {
-					z = *req.Z
+				fresh.plate = plate
+				fresh.l = fresh.l.Then(mesh.Translate(cx-c[0], cy-c[1], 0))
+				if fresh.id, err = add(name, it.Mesh, fresh.l, plate); err != nil {
+					return err
 				}
-				T := L.Then(mesh.Translate(cx-c[0], cy-c[1], z-float64(bb.Min[2])))
-				abs := h.absolute(T, plate)
-				o, err := h.p.AddObject(threemf.ObjectSpec{Name: name, Mesh: it.Mesh, Transform: &abs, Extruder: slot, Plate: plate})
-				if err != nil {
-					return invalidf("", "adding %q failed: %v", name, err)
-				}
-				for _, key := range sortedKeys(keysOf(ov)) {
-					if err := h.p.SetObjectOverride(o.ID, key, ov[key]); err != nil {
-						return errf(CodeInternal, "", "%v", err)
-					}
-				}
-				addedIDs = append(addedIDs, o.ID)
-				h.touchPlate(plate)
+				auto = append(auto, fresh)
 			}
+		}
+		if full == nil {
+			return nil
+		}
+		// Not all fit as boxes: pack the outlines of the objects of this call, around
+		// what was there before, one plate after another.
+		var plates []int
+		for _, pl := range h.p.Plates {
+			if plateFor == 0 || pl.Index == plateFor {
+				plates = append(plates, pl.Index)
+			}
+		}
+		// Each object keeps a circle as wide as the gap to itself, so more than this
+		// never fit.
+		u := h.geometry().rect().inflate(PlacementGap/2 - PlacementMargin)
+		if room := (u.x1 - u.x0) * (u.y1 - u.y0) / (math.Pi * PlacementGap * PlacementGap / 4); float64(len(rest)) > room*float64(len(plates)) {
+			return refuse(0)
+		}
+		// What one plate leaves of the work limit is for the next ones.
+		left, outlines := maxPackWork, &shapes{limit: maxShapeWork}
+		var turns []ObjectMove
+		for i, plate := range plates {
+			if len(rest) == 0 {
+				break
+			}
+			var on []newObject
+			for _, a := range auto {
+				if a.plate == plate {
+					on = append(on, a)
+				}
+			}
+			if h.plateSequence(plate) == "by object" { // the boxes count: go on with the ones after the first that did not fit
+				var out []newObject
+				for i, a := range rest {
+					if n := len(out); i > 0 && n > 0 && out[n-1].m == a.m && rest[i-1].m == a.m {
+						out = append(out, a) // as large as the one before
+						continue
+					}
+					b, _ := bboxOf(a.m, a.l)
+					s, c := size3(b), center3(b)
+					h.placeHeight = s[2]
+					x, y, ok := h.findSpot(plate, s[0], s[1], h.occupied(plate, -1, -1))
+					if !ok {
+						out = append(out, a)
+						continue
+					}
+					if _, err := add(a.name, a.m, a.l.Then(mesh.Translate(x-c[0], y-c[1], 0)), plate); err != nil {
+						return err
+					}
+				}
+				rest = out
+				continue
+			}
+			had := len(on)
+			on = append(on, rest...)
+			spots, placed, work := h.packNew(plate, on, had, ov, req.Rotation == [3]float64{} && !req.KeepRotation, left/(len(plates)-i), outlines)
+			left -= work
+			if !slices.Contains(placed[min(had, len(placed)):], true) {
+				continue
+			}
+			rest = nil
+			for i, a := range on {
+				if !placed[i] {
+					rest = append(rest, a)
+					continue
+				}
+				T := spots[i].apply(a.l)
+				turns = append(turns, ObjectMove{Name: a.name, Turned: spots[i].turn})
+				if a.id != 0 { // the project may hold the mesh in another frame: turn and move what is there
+					was, now := turned(a.l, spots[i].turn), turned(h.itemT(a.id, 0), spots[i].turn)
+					now[9] += T[9] - was[9]
+					now[10] += T[10] - was[10]
+					err = h.setItemT(a.id, 0, now)
+				} else {
+					_, err = add(a.name, a.m, T, plate)
+				}
+				if err != nil {
+					return err
+				}
+			}
+		}
+		if len(rest) > 0 {
+			return refuse(total - len(rest))
+		}
+		if text := turnedText(turns); text != "" {
+			res.Warnings = append(res.Warnings, text)
 		}
 		return nil
 	})
@@ -604,6 +745,40 @@ func (s *Store) AddModel(ref string, req AddModelRequest) (*AddModelResult, erro
 		return ierr
 	})
 	return res, err
+}
+
+// newObject is an object add_model is placing: its rotation, scale and height in
+// l. The ones that are in the project already have an id and a plate.
+type newObject struct {
+	name  string
+	m     *mesh.Mesh
+	l     mesh.Matrix
+	id    int
+	plate int
+}
+
+// maxPacked is how many objects add_model packs by outline at most.
+const maxPacked = 20_000
+
+// packNew packs new objects by outline on a plate, around the ones that were
+// there before: the first must of them, and as many of the others as it can. It
+// also returns the work that took.
+func (h *handle) packNew(plate int, on []newObject, must int, ov map[string]string, mayTurn bool, limit int, outlines *shapes) ([]spot, []bool, int) {
+	fresh := map[int]bool{}
+	for _, a := range on {
+		fresh[a.id] = true // 0 for the ones without an id, which no object has
+	}
+	pk := h.packerFor(plate, h.fixedParts(plate, func(object, _ int) bool { return fresh[object] }))
+	if pk == nil {
+		return nil, nil, 0
+	}
+	pk.limit, pk.shapes = limit, outlines
+	parts := make([]part, len(on))
+	for i, a := range on {
+		parts[i] = part{a.m, linear(a.l), h.needsBox(nil, ov)}
+	}
+	spots, placed := pk.packMost(parts, must, mayTurn)
+	return spots, placed, pk.work
 }
 
 func keysOf(m map[string]string) map[string]bool {
@@ -745,8 +920,7 @@ func (s *Store) UpdateObject(ref string, req UpdateObjectRequest) (*UpdateObject
 			target = *req.Plate
 			if req.X == nil && req.Y == nil {
 				sz := size3(newB)
-				h.placeHeight = sz[2]
-				x, y, fits := h.findSpot(target, sz[0], sz[1], h.occupied(target, o.ID, req.Instance))
+				x, y, fits := h.spotFor(target, o, req.Instance, m, L)
 				if !fits {
 					return conflictf("make room on that plate, or give x and y", "%q (%.1f x %.1f mm) does not fit on plate %d", o.Name, sz[0], sz[1], target)
 				}

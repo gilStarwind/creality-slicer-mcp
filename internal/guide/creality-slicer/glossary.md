@@ -56,7 +56,7 @@ One line per term, grouped; every line starts with the term in bold. Facts are f
 - **Print sequence** - by layer (objects together) or by object (one after another).
 - **Bed type** - the plate surface: Cool Plate, Textured PEI Plate and others.
 - **Lock** - a plate flag: the app skips a locked plate when it arranges or orients. The arrange and orient options of slice_project do not look at it.
-- **Arrange** - automatic packing of objects on a plate.
+- **Arrange** - automatic packing of objects on a plate, side by side or, when that does not fit, by outline (see `multi-plate`).
 
 ## Walls, shells and infill
 

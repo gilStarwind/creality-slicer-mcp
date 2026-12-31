@@ -316,6 +316,9 @@ func sliceReply(info *projects.Info, last *projects.LastSlice, warnings []string
 			if m.Rotated {
 				line += ", turned onto its flat face"
 			}
+			if m.Turned != 0 {
+				line += fmt.Sprintf(", turned %s degrees about Z (counterclockwise from above) so that everything fits", num(m.Turned))
+			}
 			front.Moved = append(front.Moved, line)
 			mv.WriteString("- " + line + "\n")
 		}

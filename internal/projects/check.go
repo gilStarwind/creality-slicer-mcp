@@ -32,6 +32,7 @@ var problemCodes = map[string]bool{
 // plate anyway, so the reply of the slice names them.
 var silentCodes = map[string]bool{
 	"outside_bed": true, "objects_overlap": true, "floating": true, "action_lost": true, "action_between_layers": true,
+	"packed_without_room": true,
 }
 
 // Problem reports whether a warning stops a slice or spoils the print.
@@ -76,7 +77,23 @@ func (s *Store) Check(ref string) (*CheckResult, error) {
 // runFindings are the warnings of the project as one slice runs it, with the
 // overrides of that run in place of the project's settings.
 func (h *handle) runFindings(over map[string]string) ([]Warning, error) {
+	restore, err := h.useOverrides(over)
+	if err != nil {
+		return nil, err
+	}
+	defer restore()
+	info, err := h.info()
+	if err != nil {
+		return nil, err
+	}
+	return info.Warnings, nil
+}
+
+// useOverrides puts the overrides of a run in place of the project's settings
+// until restore is called; nothing of it may be saved.
+func (h *handle) useOverrides(over map[string]string) (restore func(), err error) {
 	cfg := h.p.Settings
+	restore = func() { h.p.Settings = cfg }
 	if cfg != nil && len(over) > 0 {
 		run, err := threemf.ParseConfig(cfg.Marshal())
 		if err != nil {
@@ -94,13 +111,8 @@ func (h *handle) runFindings(over map[string]string) ([]Warning, error) {
 			}
 		}
 		h.p.Settings = run
-		defer func() { h.p.Settings = cfg }()
 	}
-	info, err := h.info()
-	if err != nil {
-		return nil, err
-	}
-	return info.Warnings, nil
+	return restore, nil
 }
 
 // findingsFor are the messages of the findings of a slice of these plates.
@@ -419,10 +431,20 @@ const (
 func (h *handle) checkOverlaps(boxes []instBox, plate int, add addFunc) {
 	var pairs []string
 	work, found, skipped := 0, 0, 0
+	tight := map[string]bool{}
+	var tightNames []string
 	for i := range boxes {
 		for j := i + 1; j < len(boxes); j++ {
 			common, ok := commonBox(boxes[i].b, boxes[j].b)
 			if !ok || h.hasNegative(boxes[i].objectID) || h.hasNegative(boxes[j].objectID) {
+				continue
+			}
+			if away, near := h.outlinesApart(boxes[i], boxes[j]); away {
+				for _, b := range []instBox{boxes[i], boxes[j]} {
+					if !tight[b.name] && h.needsBox(h.p.Object(b.objectID), nil) && near() {
+						tight[b.name], tightNames = true, append(tightNames, b.name)
+					}
+				}
 				continue
 			}
 			if work += len(boxes[i].m.Triangles) + len(boxes[j].m.Triangles); work > maxOverlapWork {
@@ -436,6 +458,9 @@ func (h *handle) checkOverlaps(boxes []instBox, plate int, add addFunc) {
 			}
 		}
 	}
+	if len(tightNames) > 0 {
+		add("packed_without_room", "objects on plate %d stand in the notches or holes of others, and these have supports, a raft or their own skirt, which may need that room: %s. Call slice_project with arrange true to place them again, or switch that off", plate, compactNames(tightNames, maxNamedPairs))
+	}
 	if skipped > 0 {
 		add("overlap_not_checked", "%d pairs of close objects on plate %d were not compared for an overlap: their meshes are too large to do that each time", skipped, plate)
 	}
@@ -446,6 +471,34 @@ func (h *handle) checkOverlaps(boxes []instBox, plate int, add addFunc) {
 		pairs = append(pairs, fmt.Sprintf("and %d more", found-maxNamedPairs))
 	}
 	add("objects_overlap", "objects on plate %d run into each other: %s. With more than a slight overlap the slicer refuses the plate (exit code -101); move them apart with update_object, call slice_project with arrange true, or group_objects when they are one thing", plate, strings.Join(pairs, ", "))
+}
+
+// outlinesApart reports whether two instances are apart seen from above, as on a
+// plate packed by outline; close tells whether they are near each other then. The
+// outline of an object is worked out once.
+func (h *handle) outlinesApart(a, b instBox) (away bool, close func() bool) {
+	oa, ob := h.outlineFor(a), h.outlineFor(b)
+	if oa == nil || ob == nil || oa.mask == nil || ob.mask == nil {
+		return false, nil
+	}
+	ax, ay, bx, by := oa.x0+a.transform[9], oa.y0+a.transform[10], ob.x0+b.transform[9], ob.y0+b.transform[10]
+	return apart(oa, ob, ax, ay, bx, by), func() bool { return closeBy(oa, ob, ax, ay, bx, by) }
+}
+
+func (h *handle) outlineFor(b instBox) *outline {
+	e, key := h.meshes[b.objectID], linear(b.transform)
+	if e == nil {
+		return nil
+	}
+	o, ok := e.outlines[key]
+	if !ok {
+		o, _ = outlineOf(b.m, key, solidityOf(b.m), 1000, 1000)
+		if e.outlines == nil {
+			e.outlines = map[mesh.Matrix]*outline{}
+		}
+		e.outlines[key] = o
+	}
+	return o
 }
 
 func (h *handle) hasNegative(object int) bool {

@@ -144,8 +144,7 @@ func (h *handle) moveInstance(req PlatesRequest, res *PlatesResult) error {
 	if req.X != nil && req.Y != nil {
 		cx, cy = *req.X, *req.Y
 	} else if from != req.Plate {
-		h.placeHeight = sz[2]
-		x, y, ok := h.findSpot(req.Plate, sz[0], sz[1], h.occupied(req.Plate, o.ID, req.Instance))
+		x, y, ok := h.spotFor(req.Plate, o, req.Instance, m, cur)
 		if !ok {
 			return conflictf("make room on that plate, or give x and y", "%q (%.1f x %.1f mm) does not fit on plate %d", o.Name, sz[0], sz[1], req.Plate)
 		}

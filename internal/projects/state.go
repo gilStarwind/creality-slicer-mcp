@@ -160,6 +160,8 @@ type meshEntry struct {
 	err  error
 	// bounds are the boxes of the mesh under a rotation and scale.
 	bounds map[mesh.Matrix]mesh.BBox
+	// outlines are its outlines, the same way.
+	outlines map[mesh.Matrix]*outline
 }
 
 // cfg returns the project settings or an error for a project without them.

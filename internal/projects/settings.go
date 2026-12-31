@@ -195,8 +195,8 @@ func compactNames(names []string, maxEntries int) string {
 		if m != nil {
 			for j+1 < len(names) {
 				n := numberedRE.FindStringSubmatch(names[j+1])
-				if n == nil || n[1] != m[1] {
-					break
+				if n == nil || n[1] != m[1] || atoi0(n[2]) != atoi0(m[2])+j+1-i {
+					break // a gap in the numbers is a name that is not meant
 				}
 				j++
 			}

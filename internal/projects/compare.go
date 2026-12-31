@@ -428,7 +428,7 @@ func (r *compareRun) sliceRow(ctx context.Context, vid string, left time.Duratio
 		row.Error = errf(CodeSlicerError, fewerVariants, "not sliced: the comparison reached its limit of %s", slicer.MaxTimeout)
 		return
 	}
-	out, err := r.sub.Slice(vid, SliceOptions{Plate: r.res.Plate, Arrange: row.Arrange, SkipThumbnails: true, Timeout: left, Ctx: ctx})
+	out, err := r.sub.Slice(vid, SliceOptions{Plate: r.res.Plate, Arrange: row.Arrange, SkipThumbnails: true, Timeout: left, Ctx: ctx, throwaway: true})
 	if err != nil {
 		row.Error = AsError(err)
 		// The log and the crash dumps go with the copy.
@@ -458,6 +458,9 @@ func (r *compareRun) sliceRow(ctx context.Context, vid string, left time.Duratio
 	row.Result.GCodePath = ""
 	if row.Arrange && len(out.Last.Moved) == 0 {
 		row.Notes = append(row.Notes, "arranging moved nothing")
+	}
+	if text := turnedText(out.Last.Moved); text != "" {
+		row.Notes = append(row.Notes, text)
 	}
 	row.Notes = append(row.Notes, maskedNotes(row.Values, row.Result.Overrides)...)
 }

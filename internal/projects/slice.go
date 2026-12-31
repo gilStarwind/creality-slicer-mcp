@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/gofrs/flock"
 	"io"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -153,6 +154,8 @@ type SliceOptions struct {
 	Timeout time.Duration
 	// Preview asks for a picture of the plate with the reply.
 	Preview PreviewKind
+	// throwaway marks a copy that is deleted after the slice (compare_slices).
+	throwaway bool
 }
 
 // SliceOutcome is the reply of Slice.
@@ -330,14 +333,27 @@ func (s *Store) Slice(ref string, opts SliceOptions) (*SliceOutcome, error) {
 	var moved []ObjectMove
 	if opts.Arrange || opts.Orient {
 		if err := s.write(id, func(h *handle) error {
-			var perr error
 			h.what = "arranged objects for a slice"
+			// The placement must suit the settings of this run, but for the bed: the
+			// positions of the project are measured on its own.
+			run := maps.Clone(over)
+			delete(run, "printable_area")
+			restore, perr := h.useOverrides(run)
+			if perr != nil {
+				return perr
+			}
+			defer restore() // before the project is saved
 			moved, perr = h.autoPlaceScope(opts.Plate, opts.Orient, opts.Arrange)
 			return perr
 		}); err != nil {
 			release()
 			return nil, err
 		}
+	}
+
+	stays := moved // what an error has to tell of
+	if opts.throwaway {
+		stays = nil
 	}
 
 	// Snapshot the project.
@@ -428,7 +444,7 @@ func (s *Store) Slice(ref string, opts SliceOptions) (*SliceOutcome, error) {
 	})
 	if err != nil {
 		release()
-		return nil, err
+		return nil, withMoved(AsError(err), stays)
 	}
 
 	finish := func(ctx context.Context, res slicer.Result, runErr error, jobID string) (*LastSlice, *Error) {
@@ -456,7 +472,7 @@ func (s *Store) Slice(ref string, opts SliceOptions) (*SliceOutcome, error) {
 			}
 		}
 		if runErr != nil || !res.Outcome.OK {
-			return nil, withLog(slicerError(res, runErr, failureHint(s.cfg.Install.Dialect, res.Outcome, crashCtx{crashFil, crashSeq, seqHint, problems})), logPath)
+			return nil, withMoved(withLog(slicerError(res, runErr, failureHint(s.cfg.Install.Dialect, res.Outcome, crashCtx{crashFil, crashSeq, seqHint, problems, stays})), logPath), stays)
 		}
 		notes := append([]string(nil), silent...)
 		for _, p := range skipped {
@@ -467,7 +483,7 @@ func (s *Store) Slice(ref string, opts SliceOptions) (*SliceOutcome, error) {
 		}
 		last, ferr := s.postProcess(id, name, req, res, startRev, opts, platesOut, notes, moved)
 		if ferr != nil {
-			return nil, ferr
+			return nil, withMoved(ferr, stays)
 		}
 		last.JobID = jobID
 		return last, nil
@@ -476,7 +492,7 @@ func (s *Store) Slice(ref string, opts SliceOptions) (*SliceOutcome, error) {
 	if opts.Background || opts.Wait > 0 {
 		if s.cfg.Jobs == nil {
 			release()
-			return nil, errf(CodeUnavailable, "call slice_project with background false and wait, or retry later", "background slicing is not available")
+			return nil, withMoved(errf(CodeUnavailable, "call slice_project with background false and wait, or retry later", "background slicing is not available"), stays)
 		}
 		var job *slicer.Job
 		done := func(j *slicer.Job, res slicer.Result, runErr error) {
@@ -491,15 +507,15 @@ func (s *Store) Slice(ref string, opts SliceOptions) (*SliceOutcome, error) {
 			_ = os.Remove(req.Inputs[0])
 			release()
 			if errors.Is(err, slicer.ErrBusy) {
-				return nil, busyError()
+				return nil, withMoved(busyError(), stays)
 			}
-			return nil, invalidf("", "%v", err)
+			return nil, withMoved(invalidf("", "%v", err), stays)
 		}
 		s.mu.Lock()
 		if _, still := s.running[id]; still {
 			s.running[id] = job.ID
 		}
-		s.recordHint(job.ID, crashCtx{crashFil, crashSeq, seqHint, problems})
+		s.recordHint(job.ID, crashCtx{crashFil, crashSeq, seqHint, problems, stays})
 		s.mu.Unlock()
 		if !opts.Background && opts.Wait > 0 {
 			// Wait for the job in the foreground up to Wait; a slice that takes
@@ -555,6 +571,25 @@ type crashCtx struct {
 	sequence  string
 	seqHint   string
 	problems  []string
+	moved     []ObjectMove // by arrange or orient, before the slice
+}
+
+// withMoved says in the error of a slice that the objects moved before it stay
+// where they are now.
+func withMoved(e *Error, moved []ObjectMove) *Error {
+	if e == nil || len(moved) == 0 {
+		return e
+	}
+	text := fmt.Sprintf("The new positions of %d object(s) from before the slice are saved in the project", len(moved))
+	if t := turnedText(moved); t != "" {
+		text += ", " + t
+	}
+	c := *e
+	if c.Hint = strings.TrimSpace(e.Hint); c.Hint != "" {
+		c.Hint = strings.TrimSuffix(c.Hint, ".") + ". "
+	}
+	c.Hint += text + ". undo_change takes that back."
+	return &c
 }
 
 // failureHint is the extra hint of a failed slice: the crash of 7.2 on several
@@ -1017,7 +1052,7 @@ func (s *Store) failedJobError(jobID string, res slicer.Result) *Error {
 	s.mu.Lock()
 	c := s.hints()[jobID]
 	s.mu.Unlock()
-	return slicerError(res, nil, failureHint(s.cfg.Install.Dialect, res.Outcome, c))
+	return withMoved(slicerError(res, nil, failureHint(s.cfg.Install.Dialect, res.Outcome, c)), c.moved)
 }
 
 // plateStale reports whether a sliced plate changed after its slice.
