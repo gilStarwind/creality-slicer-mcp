@@ -97,8 +97,10 @@ var toolAnnotations = map[string]toolAnnotation{
 	// open_project with into replaces a project; slice_project replaces the G-code and, with arrange or orient, the object positions.
 	// open_in_app writes a copy into the project's view folder and starts an
 	// application window: it changes the store and is open world.
-	"open_in_app":   annOpenWorld,
-	"slice_project": annChanging, "get_slice_status": annIdempotent, "get_slice_report": annReadOnly, "analyze_toolpaths": annReadOnly,
+	"open_in_app": annOpenWorld,
+	// compare_slices slices copies: the project and its last slice stay as they are.
+	"compare_slices": annAdditive,
+	"slice_project":  annChanging, "get_slice_status": annIdempotent, "get_slice_report": annReadOnly, "analyze_toolpaths": annReadOnly,
 }
 
 // sharedParams are the descriptions of parameters that mean the same in every
@@ -379,10 +381,23 @@ Returns the part list (name, filament), the warnings and a screenshot.`,
 			"preview":    "none (default), small or large: attach an isometric picture of the sliced toolpaths, layer upon layer in each filament's colour (512 or 1024 px wide), and the first layer of all objects (384 or 1024 px square); with several plates it pictures the first sliced plate only, get_slice_report preview does the others",
 		},
 	},
-	"get_slice_status": {
-		Description: `Check a slice started in the background: running, finished, failed or cancelled. A finished job returns the same result as slice_project, including the handoff block. Without job_id it lists the running and recent jobs. Pass wait to hold the call until the job ends (or the seconds are up) instead of polling. Pass cancel true with a job_id to stop a job.`,
+	"compare_slices": {
+		Description: `Slice a plate as the project is now and once per variant, and compare print time, filament grams, purge, layers and filament cost side by side. Use it when the user weighs options, for example 0.16 against 0.20 mm layers, or two infill settings. A variant is a process preset, project settings, arranged objects, or a mix. The project, its last slice and its G-code are not changed, and no G-code is kept: the reply gives the call that keeps each variant. Presets and settings of every variant are checked before anything is sliced; one that fails to slice is reported and the others go on. The slices run one after another, so it takes about as long as that many slice_project calls: past wait seconds the reply gives a job_id for get_slice_status.`,
 		Params: map[string]string{
-			"job_id": "job id from slice_project (default: list the jobs)",
+			"plate":              "plate to compare, starting at 1 (default 1)",
+			"variants":           "1 to 5 ways to slice the plate, each compared with the project as it is (which is always sliced too, so do not list it)",
+			"variants[].name":    "short name for the table, for example fine (default: what the variant changes)",
+			"variants[].process": "process preset to use instead of the project's, as list_presets shows it; the project's own setting changes stay on top",
+			"variants[].values":  "project settings, key to value, checked like update_settings at project scope; for example {\"sparse_infill_density\": \"25%\"}",
+			"variants[].arrange": "true packs the objects of the plate before the slice (default false); needed to compare print_sequence by object, which wants wide gaps between objects",
+			"wait":               "seconds to wait for the result before the job id is returned and the comparison carries on, 1 to 600 (default 60)",
+			"background":         "true returns a job_id at once without waiting (default false)",
+		},
+	},
+	"get_slice_status": {
+		Description: `Check a slice or comparison started in the background: running, finished, failed or cancelled. A finished job returns the same result as slice_project, including the handoff block, or as compare_slices. Without job_id it lists the running and recent jobs. Pass wait to hold the call until the job ends (or the seconds are up) instead of polling. Pass cancel true with a job_id to stop a job.`,
+		Params: map[string]string{
+			"job_id": "job id from slice_project or compare_slices (default: list the jobs)",
 			"wait":   "seconds to hold the call while the job runs, until it ends; 0 to 600 (default 0: answer at once)",
 			"cancel": "true stops the job (default false)",
 		},

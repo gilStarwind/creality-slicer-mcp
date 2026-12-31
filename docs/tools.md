@@ -2,7 +2,7 @@
 
 [Back to README](../README.md) · [Installation](installation.md) · [Configuration](configuration.md)
 
-Creality Slicer MCP exposes 30 tools, grouped below by task: the first seven read the settings catalog, the guide and the installed Creality Print's presets and change nothing; the project tools change only this server's own projects store; the slicing tools run the installed Creality Print. Nothing here talks to a printer. Every tool carries a title and behaviour hints (read-only, changing, destructive) that clients use for approval prompts, and the server sends short instructions that name the rules shared by all tools: paths, the store, the printer handoff and never guessing a setting key. The `creality-slicer` guide skill (see [installation](installation.md#what-is-written-where)) holds the same pages `get_guide` serves.
+Creality Slicer MCP exposes 31 tools, grouped below by task: the first seven read the settings catalog, the guide and the installed Creality Print's presets and change nothing; the project tools change only this server's own projects store; the slicing tools run the installed Creality Print. Nothing here talks to a printer. Every tool carries a title and behaviour hints (read-only, changing, destructive) that clients use for approval prompts, and the server sends short instructions that name the rules shared by all tools: paths, the store, the printer handoff and never guessing a setting key. The `creality-slicer` guide skill (see [installation](installation.md#what-is-written-where)) holds the same pages `get_guide` serves.
 
 Conventions shared by the tools:
 
@@ -322,15 +322,27 @@ The front matter has the project fields, `state` (`finished` or `running`), `ela
 
 With `arrange` or `orient` the reply lists the objects that were moved (old and new position on the plate, front matter `moved`). A failed slice is a `slicer_error` with the exit code name, its meaning, a hint, the last 15 meaningful lines of the slicer's own log and the path of the full log (`log_file` in the fields; the log of the last slice is `slice.log` in the project's output folder); the application's whole output is not repeated. An unsupported install is `unavailable`. Numbers in the front matter are rounded: millimetres and grams to 0.01, degrees and seconds to 0.1.
 
+### `compare_slices`
+
+Slice one plate as the project is now and once per variant, and compare the results side by side.
+
+- `project` (string, required), `plate` (integer, optional, default 1).
+- `variants` (list, required, 1 to 5): each has `process` (a process preset; the project's own setting changes stay on top), `values` (project settings, key to value, checked like `update_settings`), `arrange` (boolean: pack the objects of the plate first; needed to compare `print_sequence` `by object`, which wants wide gaps) or a mix, and an optional `name` for the table (default: what the variant changes). The project as it is now is always the first row, `current`.
+- `wait` (number, optional, seconds, 1 to 600, default 60) and `background` (boolean, optional, default false), as in `slice_project`: past the wait the reply gives a `job_id` for `get_slice_status`.
+
+Each variant is sliced from a copy that is deleted afterwards, one after another, so the project, its last slice and its G-code stay as they are and no G-code is kept. The presets and settings of all variants are checked first: a wrong key or preset is refused before anything is sliced. A variant that then fails to slice is listed with its error and the others go on; the whole comparison stops slicing after 30 minutes. A variant equal to the project is not sliced again. The log and crash files of a failed variant are not kept; slice it with `slice_project` to get them.
+
+The table gives time and filament grams with the difference from `current`, layers, filament changes, purge (prime tower plus flush, for plates that change filament) and filament cost (from the prices in the filament presets). Below it are what each variant changes, notes (for example an object that has its own value for a compared setting) and the call that keeps each variant. The front matter has the project fields, `state`, `plate`, `elapsed_s`, `fastest`, `least_filament` and `variants` (`name`, `time_s`, `time_text`, `total_g`, `purge_g`, `start_purge_g`, `layers`, `changes`, `filament_cost`, `time_diff_s`, `total_diff_g`, `same_as_current`, `error`).
+
 ### `get_slice_status`
 
-Check a background slice.
+Check a background slice or comparison.
 
 - `job_id` (string, optional): without it the running and recent jobs are listed.
 - `wait` (number, optional, seconds, 0 to 600, default 0): hold the call while the job runs, until it ends or the seconds are up, instead of polling.
 - `cancel` (boolean, optional, default false): stop the job (needs `job_id`).
 
-The job list shows how each job really ended: `running`, `finished`, `failed` (with the exit name, for example OBJECT_COLLISION_IN_SEQ_PRINT or a crash name) or `cancelled`. A running job gives its state and elapsed time. A finished job gives the same reply as `slice_project`, including the handoff. A failed job gives the same error. An id nobody knows (or one that is not a job id, such as a project id) is a `not_found` error "no slice job with id ..."; jobs are forgotten after a day, and `get_project` still shows the last slice of a project.
+The job list shows how each job really ended: `running`, `finished`, `failed` (with the exit name, for example OBJECT_COLLISION_IN_SEQ_PRINT or a crash name) or `cancelled`. A running job gives its state and elapsed time. A finished job gives the same reply as `slice_project`, including the handoff, or as `compare_slices`; a comparison is marked `(comparison)` in the list. A failed job gives the same error. An id nobody knows (or one that is not a job id, such as a project id) is a `not_found` error "no slice job with id ..."; jobs are forgotten after a day, and `get_project` still shows the last slice of a project.
 
 ### `get_slice_report`
 

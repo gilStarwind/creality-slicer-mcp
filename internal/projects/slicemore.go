@@ -321,6 +321,8 @@ type JobInfo struct {
 	ExitName string
 	Message  string
 	Elapsed  float64
+	// Compare is true for a comparison.
+	Compare bool
 }
 
 // ListJobs lists the slice jobs, newest first, with how each really ended.
@@ -331,9 +333,7 @@ func (s *Store) ListJobs() []JobInfo {
 	var out []JobInfo
 	for _, sn := range s.cfg.Jobs.Snapshots() {
 		ji := JobInfo{ID: sn.ID, State: sn.State, Elapsed: sn.Elapsed.Seconds()}
-		if id, ok := sn.Tag.(string); ok {
-			ji.ProjectID = id
-		}
+		ji.ProjectID, ji.Compare = jobTag(sn.Tag)
 		if sn.State == slicer.StateFinished {
 			s.mu.Lock()
 			end := s.ends()[sn.ID]

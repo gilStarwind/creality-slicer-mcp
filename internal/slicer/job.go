@@ -108,8 +108,9 @@ type Jobs struct {
 	runner *Runner
 	dir    string
 
-	mu   sync.Mutex
-	jobs map[string]*Job
+	mu    sync.Mutex
+	jobs  map[string]*Job
+	holds int
 }
 
 // NewJobs returns an empty job list. Logs are written to dir (the caller's
@@ -166,6 +167,75 @@ func (m *Jobs) Start(req SliceRequest, timeout time.Duration, opts ...JobOption)
 	m.jobs[id] = j
 	m.mu.Unlock()
 	go j.run(ctx, m.runner, req, logFile, cfg.onDone, release)
+	return j, nil
+}
+
+// Hold keeps the list InUse until the returned function is called: a job is
+// about to be started on it.
+func (m *Jobs) Hold() (release func()) {
+	m.mu.Lock()
+	m.holds++
+	m.mu.Unlock()
+	return func() {
+		m.mu.Lock()
+		m.holds--
+		m.mu.Unlock()
+	}
+}
+
+// InUse reports whether the list has jobs, running or ended, or is held.
+func (m *Jobs) InUse() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.holds > 0 || len(m.jobs) > 0
+}
+
+// StartFunc runs fn as a job with an id, a log, cancelling and a place in the
+// list like a slice, for work made of several runs. fn writes its progress to
+// log and must end soon after the job's Context does. Its error becomes the
+// job's Error; without one the job is finished, also when a cancel came too
+// late to stop it.
+func (m *Jobs) StartFunc(timeout time.Duration, fn func(j *Job, log io.Writer) error, opts ...JobOption) (*Job, error) {
+	var cfg jobConfig
+	for _, o := range opts {
+		o(&cfg)
+	}
+	if err := os.MkdirAll(m.dir, 0o755); err != nil {
+		return nil, fmt.Errorf("could not prepare the job folder: %w", err)
+	}
+	m.sweep()
+	id := newJobID()
+	logPath := filepath.Join(m.dir, "job-"+id+".log")
+	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		return nil, fmt.Errorf("could not create the job log: %w", err)
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	j := &Job{ID: id, Started: time.Now(), Timeout: timeout, Tag: cfg.tag, logPath: logPath, stop: stop, ctx: ctx, done: make(chan struct{})}
+	m.mu.Lock()
+	m.jobs[id] = j
+	m.mu.Unlock()
+	go func() {
+		defer close(j.done)
+		defer j.stop()
+		err := func() (err error) {
+			defer func() {
+				if r := recover(); r != nil {
+					err = fmt.Errorf("the job failed: %v", r)
+				}
+			}()
+			return fn(j, logFile)
+		}()
+		logFile.Close()
+		j.mu.Lock()
+		defer j.mu.Unlock()
+		j.finished = time.Now()
+		if err != nil {
+			j.errText = err.Error()
+		} else {
+			j.result = &Result{Outcome: Outcome{OK: true}}
+		}
+	}()
 	return j, nil
 }
 

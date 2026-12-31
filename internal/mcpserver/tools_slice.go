@@ -441,7 +441,7 @@ func (s *Server) getSliceStatus(ctx context.Context, _ *mcp.CallToolRequest, in 
 		}
 		st, _ := be.Store.SliceStatus(id)
 		front := jobFront{JobID: id, State: "cancelled", Cancelled: &ok}
-		body := "The job was cancelled.\n\nNext: slice_project to start it again."
+		body := "The job was cancelled.\n\nNext: " + startTool(st) + " to start it again."
 		if !ok {
 			body = "The job had already ended, so nothing was cancelled.\n\nNext: get_slice_status with {\"job_id\": \"" + id + "\"} to read how it ended."
 			if st != nil {
@@ -476,7 +476,7 @@ func (s *Server) getSliceStatus(ctx context.Context, _ *mcp.CallToolRequest, in 
 	case "running":
 		body := fmt.Sprintf("Job `%s` is running (%s so far).", st.JobID, durText(int(st.Elapsed.Seconds())))
 		if strings.TrimSpace(st.Output) != "" {
-			body += "\n\nLast output:\n" + textBlock(st.Output)
+			body += "\n\nLast output:\n" + strings.TrimRight(textBlock(st.Output), "\n")
 		}
 		body += fmt.Sprintf("\n\nNext: get_slice_status with {\"job_id\": \"%s\", \"wait\": 60} to wait for it, or with cancel true to stop it.", st.JobID)
 		return successResult(front, body), nil, nil
@@ -484,9 +484,9 @@ func (s *Server) getSliceStatus(ctx context.Context, _ *mcp.CallToolRequest, in 
 		if st.Error != nil {
 			return projFailure(st.Error), nil, nil
 		}
-		return successResult(front, "The slice failed.\n\nNext: get_project to check the project, then slice_project again."), nil, nil
+		return successResult(front, "The slice failed.\n\nNext: get_project to check the project, then "+startTool(st)+" again."), nil, nil
 	case "cancelled":
-		return successResult(front, "The job was cancelled.\n\nNext: slice_project to start it again."), nil, nil
+		return successResult(front, "The job was cancelled.\n\nNext: "+startTool(st)+" to start it again."), nil, nil
 	case "none":
 		return successResult(front, "This project has not been sliced yet.\n\nNext: slice_project."), nil, nil
 	}
@@ -494,7 +494,18 @@ func (s *Server) getSliceStatus(ctx context.Context, _ *mcp.CallToolRequest, in 
 	if err != nil {
 		return projFailure(err), nil, nil
 	}
+	if st.Compare {
+		return compareReply(info, st.Comparison), nil, nil
+	}
 	return sliceReply(info, st.Last, nil, true), nil, nil
+}
+
+// startTool is the tool that starts a job like st again.
+func startTool(st *projects.SliceStatus) string {
+	if st != nil && st.Compare {
+		return "compare_slices"
+	}
+	return "slice_project"
 }
 
 // noSuchJob is the reply for a job id nobody knows.
@@ -511,6 +522,9 @@ func listJobs(bes []ProjectBackend) *toolResult {
 		}
 		// The store says how each job really ended: a crashed or failed slice is failed.
 		for _, j := range be.Store.ListJobs() {
+			if j.Compare {
+				j.State += " (comparison)"
+			}
 			snaps = append(snaps, slicerSnapshot{id: j.ID, project: j.ProjectID, state: j.State, exit: j.ExitName, elapsed: time.Duration(j.Elapsed * float64(time.Second))})
 		}
 	}

@@ -103,6 +103,7 @@ type ProjectStore interface {
 	Export(ref, path string, overwrite bool) (*projects.ExportResult, error)
 	Delete(ref, confirm string) (string, error)
 	Slice(ref string, opts projects.SliceOptions) (*projects.SliceOutcome, error)
+	Compare(ref string, req projects.CompareRequest) (*projects.CompareOutcome, error)
 	SliceStatus(ref string) (*projects.SliceStatus, error)
 	CancelSlice(jobID string) (bool, error)
 	Report(ref string, plate int) (*projects.SliceReport, error)
@@ -250,7 +251,7 @@ func (e *env) install(ctx context.Context, refresh bool) (slicer.Install, error)
 		// or recent) is kept aside, only so those jobs can be polled and
 		// cancelled (jobBackends) and stopped at shutdown.
 		if e.backend != nil {
-			if e.backend.Jobs != nil && len(e.backend.Jobs.Snapshots()) > 0 {
+			if e.backend.Jobs != nil && e.backend.Jobs.InUse() {
 				e.retired = append(e.retired, *e.backend)
 			}
 			e.backend = nil
@@ -408,7 +409,7 @@ func (e *env) jobBackends(ctx context.Context) ([]ProjectBackend, error) {
 	e.mu.Lock()
 	kept := e.retired[:0]
 	for _, be := range e.retired {
-		if be.Jobs != nil && len(be.Jobs.Snapshots()) > 0 {
+		if be.Jobs != nil && be.Jobs.InUse() {
 			kept = append(kept, be)
 		}
 	}

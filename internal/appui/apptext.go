@@ -14,7 +14,7 @@ var toolNames = []string{
 	"analyze_toolpaths", "open_in_app", "add_model", "update_object", "group_objects", "remove_object", "remove_part",
 	"update_settings", "set_presets", "add_modifier", "set_height_ranges", "set_layer_actions", "manage_plates",
 	"list_presets", "get_preset", "create_project", "open_project", "list_projects", "get_project", "export_project",
-	"delete_project", "search_settings", "describe_setting", "browse_settings", "slice_project", "get_slice_status",
+	"delete_project", "search_settings", "describe_setting", "browse_settings", "slice_project", "compare_slices", "get_slice_status",
 	"get_slice_report", "get_slicer_status", "get_guide", "get_view",
 }
 
@@ -36,7 +36,7 @@ func appHint(hint string) string {
 		return "Press x again."
 	case "get_slicer_status":
 		return "Open Slicer status from the menu to see what is missing."
-	case "slice_project", "get_slice_status", "get_slice_report":
+	case "slice_project", "compare_slices", "get_slice_status", "get_slice_report":
 		return "Wait for the slice to end, or ask your AI client to slice the project, then try again."
 	}
 	return "Ask your AI client to do this, or try again."

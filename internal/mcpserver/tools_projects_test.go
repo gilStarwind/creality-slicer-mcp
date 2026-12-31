@@ -141,13 +141,14 @@ type fakeSlicer struct {
 func (f *fakeSlicer) Run(ctx context.Context, spec slicer.ExecSpec) (slicer.ExecResult, error) {
 	f.mu.Lock()
 	f.calls++
+	block := f.block
 	f.mu.Unlock()
 	if f.started != nil {
 		f.once.Do(func() { close(f.started) })
 	}
-	if f.block != nil {
+	if block != nil {
 		select {
-		case <-f.block:
+		case <-block:
 		case <-ctx.Done():
 			if f.killed != nil {
 				close(f.killed)
@@ -682,8 +683,10 @@ func TestSliceProjectWaitsThenHandsOverTheJob(t *testing.T) {
 // finishJob releases a blocked fake slicer and waits until the job is finished.
 func (pf *projFixture) finishJob(t *testing.T, job string) {
 	t.Helper()
+	pf.exec.mu.Lock()
 	close(pf.exec.block)
 	pf.exec.block = nil
+	pf.exec.mu.Unlock()
 	deadline := time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
 		if frontOf(t, pf.ok(t, "get_slice_status", map[string]any{"job_id": job}))["state"] == "finished" {

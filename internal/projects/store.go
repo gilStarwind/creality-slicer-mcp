@@ -781,6 +781,8 @@ func (s *Store) sweepLeftovers() {
 				_ = os.Remove(path)
 			case e.IsDir() && strings.HasPrefix(name, ".run-") && now.Sub(info.ModTime()) > leftoverDirAge:
 				_ = os.RemoveAll(path)
+			case e.IsDir() && depth == 0 && strings.HasPrefix(name, comparePrefix) && now.Sub(info.ModTime()) > leftoverDirAge:
+				_ = os.RemoveAll(path)
 			case e.IsDir() && depth < 2 && !strings.HasPrefix(name, trashPrefix):
 				sweep(path, depth+1)
 			}
